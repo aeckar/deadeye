@@ -1,20 +1,20 @@
-//! Decouple from service file to resolve circular dependency through '@/api/completion_api'.
-import { CompletionRegistry } from '@/api/completion_api'
-import { Language } from '@/api/language_api'
-import { ScopeRegistry } from '@/api/scope_api'
+//! Decouple from service file to resolve circular dependency through '@/schema/completions'.
 import { AsiResolver } from '@/document_info'
+import { CompletionRegistry } from '@/schema/completions'
+import { ScopeRegistry } from '@/schema/scopes'
+import { Syntax } from '@/schema/syntax'
 
 class LanguageInfo<ScopeKind extends string> {
-    private _openBrackets: Language | undefined
+    private _openBrackets: Syntax | undefined
 
     private constructor(
         readonly completions: CompletionRegistry<ScopeKind>,
-        readonly language: Language,
+        readonly language: Syntax,
         readonly scopes: ScopeRegistry<ScopeKind>,
         readonly asi: AsiResolver | undefined,
     ) {}
 
-    get openBrackets(): Language {
+    get openBrackets(): Syntax {
         if (!this._openBrackets) {
             this._openBrackets = this.language.select(/OPEN_.*/g)
         }
@@ -23,7 +23,7 @@ class LanguageInfo<ScopeKind extends string> {
 
     static newInstance<ScopeKind extends string>(
         completions: CompletionRegistry<ScopeKind>,
-        language: Language,
+        language: Syntax,
         scopes: ScopeRegistry<ScopeKind>,
         asi?: AsiResolver,
     ): LanguageInfo<ScopeKind> {

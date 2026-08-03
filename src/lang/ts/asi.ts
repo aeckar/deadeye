@@ -1,6 +1,6 @@
-import { Token, TokenKind } from '@/api/language_api'
 import { AsiResolver } from '@/document_info'
-import tsLanguage from '@/lang/ts/language'
+import tsLanguage from '@/lang/ts/syntax'
+import { Token, TokenKind } from '@/schema/syntax'
 
 type BraceRole = 'block' | 'object'
 

@@ -1,3 +1,4 @@
+import rustLanguage from '@/lang/rust/syntax'
 import {
     at,
     before,
@@ -7,8 +8,7 @@ import {
     parent,
     primed,
     ScopeRegistry,
-} from '@/api/scope_api'
-import rustLanguage from '@/lang/rust/language'
+} from '@/schema/scopes'
 import { ANGLES, CURLIES } from '@/utils/constants'
 
 /**

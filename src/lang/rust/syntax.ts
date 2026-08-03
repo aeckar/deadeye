@@ -1,5 +1,5 @@
-import { Language } from '@/api/language_api'
 import { IdRule } from '@/id_rule'
+import { Syntax } from '@/schema/syntax'
 import Tape from '@/tape'
 import { isLetter } from '@/utils/char_type'
 
@@ -97,7 +97,7 @@ export function blockComment(tape: Tape): string {
     return tape.raw.slice(start, tape.pos)
 }
 
-export const rustLanguage = Language.newInstance({
+export const rustLanguage = Syntax.newInstance({
     $idRule: [
         IdRule.resolve('C_LIKE').startPool,
         IdRule.resolve('C_LIKE').partPool + '#', // `#` for raw identifiers

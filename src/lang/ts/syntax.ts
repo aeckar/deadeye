@@ -1,5 +1,5 @@
 import { IdRule } from '@/id_rule'
-import { Language } from '@/api/language_api'
+import { Syntax } from '@/schema/syntax'
 import Tape from '@/tape'
 
 /**
@@ -158,7 +158,7 @@ const declareKeywords: Record<string, (tape: Tape) => string> = {}
     }
 }
 
-export const tsLanguage = Language.newInstance({
+export const tsLanguage = Syntax.newInstance({
     $idRule: [IdRule.resolve('C_LIKE').startPool + '$', IdRule.resolve('C_LIKE').partPool + '$'],
     $ignore: /[ \t]*/y,
     declare: {

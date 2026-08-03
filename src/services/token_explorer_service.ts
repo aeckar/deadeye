@@ -1,5 +1,5 @@
-import { Token } from '@/api/language_api'
 import DocumentInfo from '@/document_info'
+import { Token } from '@/schema/syntax'
 import DocumentInfoService from '@/services/document_info_service'
 import { DocumentContext } from '@/utils/vscode'
 import {

@@ -1,6 +1,6 @@
 //! Scope data structure.
 //!
-//! Common dependency to both Completion API and Scope API.
+//! Common dependency to both completion and scope registry schemas.
 import { Span } from '@/utils/strings'
 
 /**

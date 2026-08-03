@@ -1,5 +1,5 @@
-import { at, before, excludeOpen, open, parent, ScopeRegistry } from '@/api/scope_api'
-import tsLanguage from '@/lang/ts/language'
+import tsLanguage from '@/lang/ts/syntax'
+import { at, before, excludeOpen, open, parent, ScopeRegistry } from '@/schema/scopes'
 import { CURLIES } from '@/utils/constants'
 
 /**
@@ -50,9 +50,7 @@ const tsScopes = ScopeRegistry.newInstance(() => tsLanguage, {
         require: [at('COLON')],
         boundaries: ['CLOSE_PAREN', 'CLOSE_CURLY', 'CLOSE_ANGLE', 'COMMA', 'EQUALS', 'SEMICOLON'],
     },
-    objectType: {
-        
-    },
+    objectType: {},
     objectLiteral: {
         require: [
             at('OPEN_CURLY'),

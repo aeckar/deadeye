@@ -1,8 +1,8 @@
-//! Scope API and utilities.
+//! Scope registry schema and utilities.
 //!
 //! Unlike `scope_utils.ts`, contains logic for scope analysis.
-import { Language, Tag, Token, UnknownTokenKind } from '@/api/language_api'
 import log from '@/logger'
+import { Syntax, Tag, Token, UnknownTokenKind } from '@/schema/syntax'
 import { Scope } from '@/scope'
 import IntervalTreeService, { IntervalTree } from '@/services/interval_tree_service'
 import { entries } from '@/utils/collections'
@@ -141,7 +141,7 @@ export class Boundaries {
         return `[${this.open}, ${this.close}]`
     }
 
-    static newInstancePool(lang: Language, pool: BoundariesPool): Boundaries[] {
+    static newInstancePool(lang: Syntax, pool: BoundariesPool): Boundaries[] {
         const boundaryMarkers: Boundaries[] = []
         for (const entry of pool) {
             if (typeof entry === 'string') {
@@ -247,7 +247,7 @@ export class ScopeInfo<ScopeKind extends string> {
     }
 
     static newInstance<ScopeKind extends string>(
-        lang: Language,
+        lang: Syntax,
         scopeKind: ScopeKind,
         cfg: ScopeInfoConfig<ScopeKind>,
     ): ScopeInfo<ScopeKind> {
@@ -284,7 +284,7 @@ export class ScopeRegistry<ScopeKind extends string> {
     private _entries?: ScopeInfo<ScopeKind>[]
 
     private constructor(
-        private readonly langCallback: () => Language,
+        private readonly langCallback: () => Syntax,
         private readonly cfg: ScopeRegistryConfig<ScopeKind>,
     ) {}
 
@@ -303,7 +303,7 @@ export class ScopeRegistry<ScopeKind extends string> {
      * defining a string union of the keys (`ScopeKind` variants).
      */
     static newInstance<Config extends ScopeRegistryConfig<string>>(
-        langCallback: () => Language,
+        langCallback: () => Syntax,
         cfg: Config,
     ): ScopeRegistry<keyof Config & string> {
         return new this(langCallback, cfg)
@@ -640,6 +640,8 @@ export class ScopeStream<ScopeKind extends string> {
             const scope = unclosed[idx]
             for (const boundaries of scope.query.boundariesPool) {
                 // Attempt to open scope by matching to opener
+                //todo if tag is boundaries  open and inp nt scope  is open  or nt scope  is reopened  [ENTER]
+                //todo highlight identifiers that may conflict ('if' prefix, 'is', 'vecof')
                 if (tag === boundaries.open && (!scope.isOpen || !scope.isReopened)) {
                     scope.open(start.end, [boundaries.close])
                     for (idx -= 1; idx >= 0; --idx) {

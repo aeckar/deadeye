@@ -1,6 +1,6 @@
-import { Token } from '@/api/language_api'
 import LanguageInfo from '@/language_info'
-import  log  from '@/logger'
+import log from '@/logger'
+import { Token } from '@/schema/syntax'
 import Scope from '@/scope'
 import { IntervalTree } from '@/services/interval_tree_service'
 import Tape from '@/tape'

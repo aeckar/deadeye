@@ -1,4 +1,4 @@
-import { Token } from '@/api/language_api'
+import { Token } from '@/schema/syntax'
 import DocumentInfoService from '@/services/document_info_service'
 import Tape from '@/tape'
 import { Direction } from '@/utils/strings'

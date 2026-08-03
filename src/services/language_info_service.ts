@@ -1,8 +1,8 @@
-import rustCompletions from '@/lang/rust/completion_registry'
-import rustLanguage from '@/lang/rust/language'
-import rustScopes from '@/lang/rust/scope_registry'
+import rustCompletions from '@/lang/rust/completions'
+import rustScopes from '@/lang/rust/scopes'
+import rustLanguage from '@/lang/rust/syntax'
 import LanguageInfo from '@/language_info'
-import  log  from '@/logger'
+import log from '@/logger'
 import { select } from '@/utils/collections'
 import { escapeRegex } from '@/utils/strings'
 

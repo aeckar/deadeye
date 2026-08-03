@@ -19,8 +19,8 @@ graph TD
         Scopes["Scope Interval Tree"]
         IntervalTreeSvc["Interval Tree Service"]
         IntervalTree["Interval Tree"]
-        LangAPI{{"Language API"}}
-        ScopeAPI{{"Scope API"}}
+        SyntaxConfig{{"Syntax Configuration"}}
+        ScopeRegistry{{"Scope Registry"}}
     end
 
     subgraph DocumentState["Document State"]
@@ -44,7 +44,7 @@ graph TD
         TextInsertionSvc["Text Insertion Service"]
         InterceptKeystrokes(["Intercept Keystrokes"])
         CompletionContext["Completion Context"]
-        CompletionAPI{{"Completion API"}}
+        CompletionRegistry{{"Completion Registry"}}
         Completion["Completion"]
         CompletionStrategy["Completion Strategy"]
         RunCompletion(["Run Completion"])
@@ -67,12 +67,12 @@ graph TD
     LanguageTargets --> InsertText
 
     %% Internal Static Analysis Flow
-    Text --> LangAPI
-    LangAPI --> Tokens
-    Tokens --> ScopeAPI
-    ScopeAPI --> Scopes
+    Text --> SyntaxConfig
+    SyntaxConfig --> Tokens
+    Tokens --> ScopeRegistry
+    ScopeRegistry --> Scopes
     IntervalTreeSvc --> IntervalTree
-    IntervalTree --> ScopeAPI
+    IntervalTree --> ScopeRegistry
 
     %% Flow between Analysis & State
     StaticAnalysis --> DocumentState
@@ -89,8 +89,8 @@ graph TD
     TokenExplorerSvc --> TokenExplorer
 
     %% Completion Pipeline Flow
-    CompletionContext --> CompletionAPI
-    CompletionAPI -.->|"Success?"| Completion
+    CompletionContext --> CompletionRegistry
+    CompletionRegistry -.->|"Success?"| Completion
     Completion --> CompletionStrategy
     CompletionStrategy -.->|"Triggered?"| RunCompletion
 
@@ -102,7 +102,7 @@ graph TD
 
 Provides a simple data structure to denote a scope as the start and end indices of a substring.
 
-This file is a common dependency to both the Completion API and Scope API.
+This file is a common dependency to both the completion and scope registry schemas.
 
 ## `tape.ts` — Cursor
 
@@ -135,23 +135,23 @@ function deactivate() {
 }
 ```
 
-## `api/` — Language Configuration APIs
+## `schema/` — Language Configuration Schemas
 
-Three configuration APIs are implemented, each providing information about a document depending on the language it is written in. Each comprises of a variety of classes and utilities that perform related functions. They each provide robust configurations for declaring how a language should behave.
+Three configuration schemas are implemented, each providing information about a document depending on the language it is written in. Each comprises of a variety of classes and utilities that perform related functions. They each provide robust configurations for declaring how a language should behave.
 
-The Language API, defined in `language.ts`, permits declaring what tokens exist within a language. This enables the integrated lexer to tokenize any document in that language. Tokens can be any of the following: string, keyword (whole string), regex, matcher on `Tape`.
+Syntax configurations defined in `tokens.ts`, permits declaring what tokens exist within a language. This enables the integrated lexer to tokenize any document in that language. Tokens can be any of the following: string, keyword (whole string), regex, matcher on `Tape`.
 
-The Scopes API, defined in `scopes.ts`, permits declaring what scopes exist within a language.
+Scope registries are defined in `scopes.ts`, permits declaring what scopes exist within a language.
 This enables contextual decision-making as to whether a completion can fire or not.
 
-The Completion API, defined in `completions.ts`, permits declaring what completions should be available on every keystroke, given the tokens and scopes found for the document in the context passed to each completion resolver.
+Completion registries are defined in `completions.ts`, permits declaring what completions should be available on every keystroke, given the tokens and scopes found for the document in the context passed to each completion resolver.
 
 ```mermaid
 %%{init: {'flowchart': {'defaultRenderer': 'elk'}}}%%
 graph TD
-    LangAPI{{"Language API"}} --> ScopeAPI{{"Scopes API"}}
-    LangAPI --> CompletionAPI{{"Completion API"}}
-    ScopeAPI --> CompletionAPI
+    SyntaxConfig{{"Syntax Configuration"}} --> ScopeRegistry{{"Scope Registry"}}
+    SyntaxConfig --> CompletionRegistry{{"Completion Registry"}}
+    ScopeRegistry --> CompletionRegistry
 ```
 
 ## `services/` — Services
@@ -208,9 +208,9 @@ When writing unit tests, favor testing `Tape` parsing logic and scope resolution
 
 ## `lang/` — Language Targets
 
-Declares the completion registry, `Language`, and scope registry for each supported language, organized by their [identifier](https://code.visualstudio.com/docs/languages/identifiers). These are top-level objects declared by configuring an instance for each configuration API.
+Declares the completion registry, `Language`, and scope registry for each supported language, organized by their [identifier](https://code.visualstudio.com/docs/languages/identifiers). These are top-level objects declared by configuring an instance for each configuration schema.
 
-This directory may contain domain-specific utilities to be used by any of the three API implementations.
+This directory may contain domain-specific utilities to be used by any of the three schema implementations.
 
 ## `utils/` — Domain-Agnostic Utilities
 

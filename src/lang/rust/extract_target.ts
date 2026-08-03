@@ -1,8 +1,8 @@
-import { Token, UnknownTokenKind } from '@/api/language_api'
-import rustLanguage from '@/lang/rust/language'
+import rustLanguage from '@/lang/rust/syntax'
+import { Token, UnknownTokenKind } from '@/schema/syntax'
 
 // Must defer these due to circular dependency!
-// @\services\language_info_service -> @\api\completion_api -> @\services\document_info_service
+// @\services\language_info_service -> @\schema\completions -> @\services\document_info_service
 let STOP: number[] | undefined
 let SIGIL: number[] | undefined
 

@@ -1,10 +1,10 @@
-//! Completion API and utilities.
+//! Completion registry schema and utilities.
 //!
 //! Also provides algorithms and data structures used to parse completion shorthands.
 import { MarkdownString, Position, Range, TextDocument, window } from 'vscode'
 
 import DocumentInfo from '@/document_info'
-import { Token } from '@/api/language_api'
+import { Token } from '@/schema/syntax'
 import Scope from '@/scope'
 import Tape from '@/tape'
 import { Trigger } from '@/utils/char_type'

@@ -1,7 +1,7 @@
-//! Language API and utilities.
+//! Syntax configuration schema and utilities.
 //!
 //! For general utilities related to text manipulation, refer to `text_utils.ts`.
-import { IdRuleResolvable, IdRule } from '@/id_rule'
+import { IdRule, IdRuleResolvable } from '@/id_rule'
 import Tape from '@/tape'
 import { compareBy, rebindToMap, select } from '@/utils/collections'
 import { Direction, escapeRegex, hashCode, Span } from '@/utils/strings'
@@ -249,15 +249,15 @@ export class Token extends Span {
 export type TokenResolver = (tape: Tape) => string
 
 /**
- * Configuration parameter for {@link Language}.
- * @see {@link Language.newInstance}
+ * Configuration parameter for {@link Syntax}.
+ * @see {@link Syntax.newInstance}
  */
 export type LanguageConfig = {
     /** Each item supplied becomes a string or pattern token in this language. */
     readonly declare: Record<string, string | RegExp | TokenResolver>
 
     /**
-     * Each item supplied becomes a {@link Language} instance,
+     * Each item supplied becomes a {@link Syntax} instance,
      * then inherits all tokens from that instance.
      *
      * # Implementation
@@ -266,21 +266,21 @@ export type LanguageConfig = {
      */
     readonly inherit?: LanguageResolvable[]
 
-    /** @see {@link Language.keywords} */
+    /** @see {@link Syntax.keywords} */
     readonly keywords?: readonly string[]
 
-    /** @see {@link Language.ignore} */
+    /** @see {@link Syntax.ignore} */
     readonly $ignore?: RegExp
 
-    /** @see {@link Language.idRule} */
+    /** @see {@link Syntax.idRule} */
     readonly $idRule?: IdRuleResolvable
 }
 
-/** Any input to {@link Language.resolve}. */
-export type LanguageResolvable = Language | Member<typeof LanguagePreset>
+/** Any input to {@link Syntax.resolve}. */
+export type LanguageResolvable = Syntax | Member<typeof LanguagePreset>
 
 /** Specifies a vocabulary of tokens that can be used to tokenize a source file. */
-export class Language {
+export class Syntax {
     private readonly tagsForKinds: Map<TokenKind, Tag>
     private readonly kindsForTags: Map<Tag, TokenKind>
 
@@ -335,11 +335,11 @@ export class Language {
     }
 
     /** Returns the sub-language from the tokens whose kinds match the pattern. */
-    select(pattern: string | RegExp): Language {
+    select(pattern: string | RegExp): Syntax {
         if (typeof pattern === 'string') {
             pattern = new RegExp(escapeRegex(pattern))
         }
-        return new Language(
+        return new Syntax(
             select(this.keywords, k => pattern.test(k)),
             select(this.strings, k => pattern.test(k)),
             select(this.patterns, k => pattern.test(k)),
@@ -348,7 +348,7 @@ export class Language {
             this.idRule,
         )
     }
-    
+
     /**
      * Returns a map of name-capture entries for each token.
      *
@@ -373,7 +373,7 @@ export class Language {
      *
      * `declare` combines both string and pattern tokens to discourage clashing token names.
      */
-    static newInstance(cfg: LanguageConfig): Language {
+    static newInstance(cfg: LanguageConfig): Syntax {
         const tagger = new Tagger()
         const kwords = [...(cfg.keywords ?? [])].map(kword => tagger.tag(kword))
         const strings: Record<TokenKind, Tagged<string>> = {}
@@ -391,7 +391,7 @@ export class Language {
             }
         }
         for (const parent of cfg.inherit ?? []) {
-            const lang = Language.resolve(parent)
+            const lang = Syntax.resolve(parent)
             for (const [kind, text] of lang.strings.entries()) {
                 strings[kind] = tagger.tag(text.value)
             }
@@ -421,7 +421,7 @@ export class Language {
         )
     }
 
-    static resolve(key: LanguageResolvable): Language {
+    static resolve(key: LanguageResolvable): Syntax {
         return typeof key === 'string' ? LanguagePreset[`__${key}`] : key
     }
 
@@ -528,16 +528,16 @@ export class Language {
  * Constants must be defined as static variables in this class,
  * since declaration as plain object incurs errors due to recursive reference of `inherit`.
  *
- * Since {@link Language.newInstance} accesses this class before it is initialized,
+ * Since {@link Syntax.newInstance} accesses this class before it is initialized,
  * members must inherit from instances and not member keys.
  *
  * # API
  *
  * Members should not be accessed directly,
- * but should instead be obtained from {@link Language.resolve}.
+ * but should instead be obtained from {@link Syntax.resolve}.
  */
 export class LanguagePreset {
-    static __BRACKETS = Language.newInstance({
+    static __BRACKETS = Syntax.newInstance({
         declare: {
             OPEN_PAREN: '(',
             CLOSE_PAREN: ')',
@@ -549,7 +549,7 @@ export class LanguagePreset {
     })
 
     /** Handles ambiguity between slash operator and comments */
-    static __ARITH = Language.newInstance({
+    static __ARITH = Syntax.newInstance({
         declare: {
             PLUS: '+',
             MINUS: '-',
@@ -558,7 +558,7 @@ export class LanguagePreset {
         },
     })
 
-    static __ARITH_ASSIGN = Language.newInstance({
+    static __ARITH_ASSIGN = Syntax.newInstance({
         declare: {
             PLUS_ASSIGN: '+=',
             MINUS_ASSIGN: '-=',
@@ -568,14 +568,14 @@ export class LanguagePreset {
         inherit: [LanguagePreset.__ARITH],
     })
 
-    static __REM_ASSIGN = Language.newInstance({
+    static __REM_ASSIGN = Syntax.newInstance({
         declare: {
             REM: '%',
             REM_ASSIGN: '%=',
         },
     })
 
-    static __BIT_OPS = Language.newInstance({
+    static __BIT_OPS = Syntax.newInstance({
         declare: {
             AND: '&',
             OR: '|',
@@ -585,7 +585,7 @@ export class LanguagePreset {
         },
     })
 
-    static __BIT_OPS_ASSIGN = Language.newInstance({
+    static __BIT_OPS_ASSIGN = Syntax.newInstance({
         declare: {
             AND_ASSIGN: '&=',
             OR_ASSIGN: '|=',
@@ -596,7 +596,7 @@ export class LanguagePreset {
         inherit: [LanguagePreset.__BIT_OPS],
     })
 
-    static __BOOL_LOGIC = Language.newInstance({
+    static __BOOL_LOGIC = Syntax.newInstance({
         declare: {
             AND_AND: '&&',
             OR_OR: '||',
@@ -610,14 +610,14 @@ export class LanguagePreset {
         },
     })
 
-    static __C_COMMENTS = Language.newInstance({
+    static __C_COMMENTS = Syntax.newInstance({
         declare: {
             LINE_COMMENT: /\/\/.*/y,
             BLOCK_COMMENT: /\/\*[\s\S]*?\*\//y,
         },
     })
 
-    static __C_PUNCT = Language.newInstance({
+    static __C_PUNCT = Syntax.newInstance({
         declare: {
             EQUALS: '=',
             COLON: ':',
@@ -627,13 +627,13 @@ export class LanguagePreset {
         },
     })
 
-    static __C_ID = Language.newInstance({
+    static __C_ID = Syntax.newInstance({
         declare: {
             ID: /[a-zA-Z_][a-zA-Z_0-9]*/y,
         },
     })
 
-    static __C_CHAR = Language.newInstance({
+    static __C_CHAR = Syntax.newInstance({
         declare: {
             CHAR: /'\\?.'/y,
         },
