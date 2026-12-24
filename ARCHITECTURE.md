@@ -193,7 +193,7 @@ Although all services are initialized at extension activation, some services may
 
 Service classes can also contain static mutable fields to be used by the various static utility functions provided by that service. Though it is tempting to declare a common service `interface`, static object are not permitted to extend interfaces. Therefore, compliance to the service pattern cannot be strictly enforced without transferring responsibility to a class instance. To make things simple, we have decided not to pursue this pattern.
 
-Files declaring services end in `_service.ts`. The service class declared in each of these files is the default export. These files may also contain utilities and other classes that are tightly coupled to the service (e.g. `IntervalTree` for `IntervalTreeService`).
+Files declaring services end in `_service.ts` to explicitly differentiate some from the objects they manipulate. The service class declared in each of these files is the default export. These files may also contain utilities and other classes that are tightly coupled to the service (e.g. `IntervalTree` for `IntervalTreeService`).
 
 ## `test/` — Unit Tests
 
