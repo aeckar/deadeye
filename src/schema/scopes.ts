@@ -339,7 +339,8 @@ export class ScopeRegistry<ScopeKind extends string> {
      * The corresponding `Language` is passed as a callback to circumvent JavaScript module loading
      * order issues.
      *
-     * Scopes are evaluated in the order they are declared.
+     * Scopes are evaluated in the order they are declared, and only the first match is used.
+     * To keep the order from mattering, no two scopes should match the same token.
      *
      * # Type Parameter
      *

@@ -21,7 +21,7 @@ import {
  */
 class TextInsertionService {
     private static isActive = false
-    private static _strategy?: CompletionStrategy
+    private static strategy?: CompletionStrategy
 
     /** Resolves once every key typed so far has been handled. */
     private static lastKey: Promise<void> = Promise.resolve()
@@ -32,10 +32,6 @@ class TextInsertionService {
         borderRadius: '3px',
         color: new ThemeColor('editorInfo.foreground'),
     })
-
-    static get strategy(): CompletionStrategy {
-        return this._strategy!
-    }
 
     static async start(ctx: ExtensionContext) {
         if (this.isActive) {
@@ -65,7 +61,7 @@ class TextInsertionService {
             }),
             languages.registerHoverProvider('*', {
                 provideHover(_, position) {
-                    const strategy = TextInsertionService._strategy
+                    const strategy = TextInsertionService.strategy
                     if (!strategy?.completion.target.contains(position)) {
                         return null
                     }
@@ -82,10 +78,10 @@ class TextInsertionService {
             return
         }
         const keyIn = args.text
-        const strategy = this._strategy
+        const strategy = this.strategy
         const trigger = strategy?.trigger
         if (strategy && (trigger === '' || trigger === keyIn)) {
-            this._strategy = undefined
+            this.strategy = undefined
             // the cursor may not move, so do not rely on `cancelCompletion`
             editor.setDecorations(this.targetDecoration, [])
             if (await this.runCompletion(editor, strategy.completion)) {
@@ -98,8 +94,8 @@ class TextInsertionService {
         const updated = canComplete && this.updateStrategy(editor, keyIn)
         // replaces selections, closes brackets, and supports multiple cursors
         await commands.executeCommand('default:type', args)
-        if (updated && this._strategy) {
-            editor.setDecorations(this.targetDecoration, [this._strategy.completion.target])
+        if (updated && this.strategy) {
+            editor.setDecorations(this.targetDecoration, [this.strategy.completion.target])
         }
     }
 
@@ -136,7 +132,7 @@ class TextInsertionService {
                     if (!completion) {
                         continue
                     }
-                    this._strategy = CompletionStrategy.newInstance(
+                    this.strategy = CompletionStrategy.newInstance(
                         family,
                         trigger,
                         completion,
@@ -162,12 +158,12 @@ class TextInsertionService {
     }
 
     static cancelCompletion(editor: TextEditor) {
-        const strategy = this._strategy
+        const strategy = this.strategy
         if (strategy && editor.selection.active.isEqual(strategy.pos)) {
             // waiting for insertion of pressed key
             return
         }
-        this._strategy = undefined
+        this.strategy = undefined
         editor.setDecorations(this.targetDecoration, []) // reset decorations
     }
 }

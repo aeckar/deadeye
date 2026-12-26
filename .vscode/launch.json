@@ -40,7 +40,7 @@
             "sourceMaps": true, // enable breakpoints
             "preLaunchTask": "npm: compile-tests",
             "env": {
-                "MOCHA_TEST_FILE": "${workspaceFolder}/out/test/rust.test.js"
+                "MOCHA_TEST_FILE": "${workspaceFolder}/out/test/rust/tokenizer.test.js"
             }
         }
     ]

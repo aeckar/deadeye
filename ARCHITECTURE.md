@@ -144,6 +144,25 @@ Syntax configurations defined in `syntax.ts`, permits declaring what tokens exis
 Scope registries are defined in `scopes.ts`, permits declaring what scopes exist within a language.
 This enables contextual decision-making as to whether a completion can fire or not.
 
+At most one scope can begin at each token. If several match, the one declared first is used and the others are silently ignored. To keep declaration order from mattering, scopes that share a marker must exclude each other through their predicates:
+
+```ts
+matchArm: {
+    require: [
+        either('FAT_ARROW'),
+        eitherOpen('match'),
+        noneParent('macroRules'), // matched by `macroArm`
+    ],
+    // ...
+},
+macroArm: {
+    require: [either('FAT_ARROW'), eitherParent('macroRules')],
+    // ...
+},
+```
+
+For Rust, this is enforced by a test in `scopes.test.ts`, which fails if two scopes match the same token. When adding a scope, also add its syntax to the constructs in that test.
+
 Completion registries are defined in `completions.ts`, permits declaring what completions should be available on every keystroke, given the tokens and scopes found for the document in the context passed to each completion resolver.
 
 ```mermaid
@@ -201,11 +220,17 @@ The testing suite relies on VS Code's extension testing runner (`@vscode/test-el
 
 Unit tests are dispatched and synced using [Mocha](https://mochajs.org/).
 
-- `runTests.ts`: Initializes Mocha and reads `.test.ts` files before delegating to the test runner.
-- `<...LANG_ID>.test.ts`: Unit test suite for each supported language.
-- `completions.test.ts`: Resolves Rust completions against documents that are never opened.
-- `extract_target.test.ts`: Extraction of Rust completion targets.
-- `editing.test.ts`: Typing and deletion in an actual editor. Reserved for behavior that depends on VS Code, since it is slow.
+- `runTests.ts`: Initializes Mocha and reads every `.test.ts` file in `test/` and its subdirectories before delegating to the test runner.
+
+Tests are organized by language, then by subject. Each file is named after the part it tests, so a failure points to one stage of the pipeline.
+
+- `test/` (top level): tests that involve more than one language or the editor itself.
+    - `editing.test.ts`: Typing and deletion in an actual editor. Reserved for behavior that depends on VS Code, since it is slow.
+- `test/<lang>/`: tests for one language, named after the file they cover in `lang/<lang>/`.
+    - `tokenizer.test.ts`: Tokens produced by `syntax.ts`.
+    - `scopes.test.ts`: Scopes produced by `scopes.ts`.
+    - `completions.test.ts`: Completions resolved from `completions.ts`, against documents that are never opened.
+    - `extract_target.test.ts`: Targets extracted by `extract_target.ts`.
 
 When writing unit tests, favor testing `Tape` parsing logic and scope resolution over simulating user input streams, since unit-level cursor assertions execute significantly faster and yield clearer stack traces.
 

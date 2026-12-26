@@ -10,10 +10,8 @@ import * as path from 'path'
  */
 export async function run(): Promise<void> {
     const mocha = new Mocha({ ui: 'tdd', timeout: 10000, color: true })
-    const testsRoot = __dirname
-    const files = fs.readdirSync(testsRoot).filter(f => f.endsWith('.test.js'))
-    for (const f of files) {
-        mocha.addFile(path.join(testsRoot, f))
+    for (const file of testFiles(__dirname)) {
+        mocha.addFile(file)
     }
     return new Promise((resolve, reject) => {
         mocha.run(failures => {
@@ -24,4 +22,15 @@ export async function run(): Promise<void> {
             }
         })
     })
+
+    /** Returns every compiled test file in the directory, including those in subdirectories. */
+    function testFiles(dir: string): string[] {
+        return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
+            const file = path.join(dir, e.name)
+            if (e.isDirectory()) {
+                return testFiles(file)
+            }
+            return e.name.endsWith('.test.js') ? [file] : []
+        })
+    }
 }

@@ -63,6 +63,8 @@ function atAttribute(tokens: readonly Token[], pos: number): boolean {
 }
 
 /**
+ * No two scopes may match the same token, so that they can be declared in any order.
+ *
  * Completion resolvers must themselves check if in condition,
  * since rust conditionals lack parentheses and only one scope can be pushed at a time.
  */
@@ -109,6 +111,7 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
     typeArgs: {
         require: [
             either('OPEN_ANGLE'),
+            noneAfter('IMPL'), // matched by `typeParams`
             eitherParent('typeAnno', 'typeArgs', 'fnTypeArgs', 'typeParams', 'fnTypeParams'),
         ],
         boundaries: ['CLOSE_ANGLE'],
@@ -240,7 +243,11 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         boundaries: [CURLIES],
     },
     matchArm: {
-        require: [either('FAT_ARROW'), eitherOpen('match')],
+        require: [
+            either('FAT_ARROW'),
+            eitherOpen('match'),
+            noneParent('macroRules'), // matched by `macroArm`
+        ],
         boundaries: [CURLIES],
         terminators: ['COMMA'],
     },
@@ -252,12 +259,20 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         flatten: ['fn'],
     },
     constBlock: {
-        require: [either('CONST'), notConstType],
+        require: [
+            either('CONST'),
+            noneBefore('ID', 'META_ID', 'HASH'), // matched by `constBinding`
+            notConstType,
+        ],
         boundaries: [CURLIES],
         flatten: ['fn'],
     },
     enumEntryStruct: {
-        require: [either('OPEN_CURLY'), eitherOpen('enum')],
+        require: [
+            either('OPEN_CURLY'),
+            eitherParent('enum'),
+            nonePrimed('enum'), // ignores the bracket that opens `enum`
+        ],
         boundaries: ['CLOSE_CURLY'],
     },
     unsafeBlock: {
@@ -284,7 +299,7 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         require: [
             either('OPEN_PAREN', 'OPEN_BRAC', 'OPEN_CURLY'),
             eitherParent('macroRules'),
-            eitherOpen('macroRules'), // ignores the bracket that opens `macroRules`
+            nonePrimed('macroRules'), // ignores the bracket that opens `macroRules`
         ],
         boundaries: ['CLOSE_PAREN', 'CLOSE_BRAC', 'CLOSE_CURLY'],
     },
