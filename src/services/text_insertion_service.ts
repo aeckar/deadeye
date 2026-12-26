@@ -16,12 +16,12 @@ import {
 } from 'vscode'
 
 /**
- * Provides an interface to the current completion strategy,
- * as well as methods to apply it when the associated completion is triggered.
+ * Keeps track of the current completion strategy,
+ * and applies it when the associated completion is triggered.
  */
 class TextInsertionService {
     private static isActive = false
-    private static strategy?: CompletionStrategy
+    private static strategy: CompletionStrategy | null = null
 
     /** Resolves once every key typed so far has been handled. */
     private static lastKey: Promise<void> = Promise.resolve()
@@ -81,7 +81,7 @@ class TextInsertionService {
         const strategy = this.strategy
         const trigger = strategy?.trigger
         if (strategy && (trigger === '' || trigger === keyIn)) {
-            this.strategy = undefined
+            this.strategy = null
             // the cursor may not move, so do not rely on `cancelCompletion`
             editor.setDecorations(this.targetDecoration, [])
             if (await this.runCompletion(editor, strategy.completion)) {
@@ -163,7 +163,7 @@ class TextInsertionService {
             // waiting for insertion of pressed key
             return
         }
-        this.strategy = undefined
+        this.strategy = null
         editor.setDecorations(this.targetDecoration, []) // reset decorations
     }
 }

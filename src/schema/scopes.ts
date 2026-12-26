@@ -14,19 +14,25 @@ import { LogLevel } from 'vscode'
 // Scope Predicates
 // =============================================================================================
 
-export type ScopePredicate = (
-    tokens: readonly Token[],
-    pos: number,
-    stream: ScopeStream<UnknownScopeKind>,
-    info: ScopeInfo<UnknownScopeKind>,
-) => boolean
+export type ScopePredicate = {
+    (
+        tokens: readonly Token[],
+        pos: number,
+        stream: ScopeStream<UnknownScopeKind>,
+        info: ScopeInfo<UnknownScopeKind>,
+    ): boolean
+
+    /** The only tokens that can satisfy this predicate, if known. */
+    readonly markers?: readonly UnknownTokenKind[]
+}
 
 /** Satisfied when any of the given tokens are the current one being pointed to. */
 export function either(...pool: readonly UnknownTokenKind[]): ScopePredicate {
-    return (_, __, stream) => {
+    const matches: ScopePredicate = (_, __, stream) => {
         const cur = stream.cur()
         return cur !== undefined && pool.includes(cur.kind)
     }
+    return Object.assign(matches, { markers: pool })
 }
 
 /**
@@ -329,6 +335,7 @@ export type ScopeRegistryConfig<ScopeKind extends string> = {
  */
 export class ScopeRegistry<ScopeKind extends string> {
     private _entries?: ScopeInfo<ScopeKind>[]
+    private readonly entriesByMarker = new Map<UnknownTokenKind, ScopeInfo<ScopeKind>[]>()
 
     private constructor(
         private readonly langCallback: () => Syntax,
@@ -381,7 +388,7 @@ export class ScopeRegistry<ScopeKind extends string> {
             // (e.g. `closure` after `closureParams`) is not nested inside them and discarded
             const used = stream.closeFinished()
             if (!stream.isOpaque) {
-                for (const query of this.entries) {
+                for (const query of this.entriesAt(stream.cur()!.kind)) {
                     if (stream.parse(query)) {
                         break
                     }
@@ -395,6 +402,18 @@ export class ScopeRegistry<ScopeKind extends string> {
         }
         stream.finish()
         return stream.closed
+    }
+
+    /** Returns every scope that may begin at the given kind of token. */
+    private entriesAt(kind: UnknownTokenKind): readonly ScopeInfo<ScopeKind>[] {
+        let pool = this.entriesByMarker.get(kind)
+        if (!pool) {
+            pool = this.entries.filter(e =>
+                e.predicates.every(p => p.markers?.includes(kind) ?? true),
+            )
+            this.entriesByMarker.set(kind, pool)
+        }
+        return pool
     }
 }
 

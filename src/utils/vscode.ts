@@ -1,4 +1,14 @@
-import { Position, TextEditorEdit, TextDocument, Range, Selection, TextEditor } from 'vscode'
+import {
+    Disposable,
+    Position,
+    TextEditorEdit,
+    TextDocument,
+    Range,
+    Selection,
+    TextEditor,
+    window,
+    workspace,
+} from 'vscode'
 
 export function insert(pos: Position, text: string): (editBuilder: TextEditorEdit) => void {
     return editBuilder => {
@@ -64,6 +74,27 @@ export class DocumentContext {
             editBuilder.delete(this.selection(begin, end))
         })
     }
+}
+
+/**
+ * Calls the listener with the active editor whenever another document becomes active,
+ * or once the language of the active document is changed or inferred.
+ *
+ * Does not include edits.
+ */
+export function onDidChangeActiveDocument(
+    listener: (editor: TextEditor | undefined) => void,
+): Disposable {
+    return Disposable.from(
+        window.onDidChangeActiveTextEditor(listener),
+
+        // changing the language of a document closes it, then opens it again
+        workspace.onDidOpenTextDocument(document => {
+            if (document === window.activeTextEditor?.document) {
+                listener(window.activeTextEditor)
+            }
+        }),
+    )
 }
 
 /**

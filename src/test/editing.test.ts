@@ -1,5 +1,5 @@
 import * as assert from 'assert'
-import { commands, Selection, TextEditor, window, workspace } from 'vscode'
+import { commands, languages, Selection, TextEditor, window, workspace } from 'vscode'
 
 /** Opens a document where `|` marks the cursor, or both ends of the selection. */
 async function open(marked: string, language = 'rust'): Promise<TextEditor> {
@@ -72,6 +72,41 @@ suite('Editing', () => {
             ['fn f() { a(b, c)|; }', 'fn f() { a|; }'],
         ]) {
             assert.strictEqual(await press(src, 'deleteLeft'), expected)
+        }
+    })
+
+    test('changing the language of a file updates how it is edited', async () => {
+        const editor = await open('let|', 'plaintext')
+        for (const [language, expected] of [
+            ['rust', ''], // `let` is a keyword, so it is removed whole
+            ['plaintext', 'le'],
+            ['rust', ''],
+        ]) {
+            await languages.setTextDocumentLanguage(editor.document, language)
+            await editor.edit(e => e.insert(editor.selection.active, 'let'.slice(textOf().length)))
+            await settle()
+            await commands.executeCommand('deleteLeft')
+            await settle()
+            assert.strictEqual(textOf(), expected, language)
+        }
+
+        function textOf(): string {
+            return editor.document.getText()
+        }
+    })
+
+    test('items in the explorers select their text', async () => {
+        for (const viewId of ['tokenExplorer', 'scopeExplorer']) {
+            const editor = await open('fn f() {\n    a\n}|')
+            await commands.executeCommand(`deadeye.${viewId}.jumpTo`, { begin: 3, end: 14 })
+            assert.strictEqual(editor.document.getText(editor.selection), 'f() {\n    a', viewId)
+        }
+    })
+
+    test('items in the explorers do nothing without an active editor', async () => {
+        await commands.executeCommand('workbench.action.closeAllEditors')
+        for (const viewId of ['tokenExplorer', 'scopeExplorer']) {
+            await commands.executeCommand(`deadeye.${viewId}.jumpTo`, { begin: 0, end: 1 })
         }
     })
 

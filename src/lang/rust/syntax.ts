@@ -189,7 +189,8 @@ export const rustLanguage = Syntax.newInstance({
         FLOAT: /[0-9][0-9_]*\.[0-9][0-9_]*(?:[eE][-+]?[0-9_]+)?(?:f(?:16|32|64|128))?|[0-9][0-9_]*[eE][-+]?[0-9_]+(?:f(?:16|32|64|128))?/y,
         LIFETIME: /'[\p{XID_Start}_]\p{XID_Continue}*(?!')/uy,
         RAW_IDENT: /r#[\p{XID_Start}_]\p{XID_Continue}*/uy,
-        META_ID: /\$(?!crate(?!\p{XID_Continue}))[\p{XID_Start}_]\p{XID_Continue}*/uy, // `$type` is not a keyword
+        // `$type` is not a keyword, but `$crate` is
+        META_ID: /\$(?!crate(?!\p{XID_Continue}))[\p{XID_Start}_]\p{XID_Continue}*/uy,
         DOLLAR: /\$/y, // strings are matched first, so must be a pattern to come after `META_ID`
         HASH: '#',
         LINE_COMMENT: /\/\/.*/y,
@@ -210,7 +211,7 @@ export const rustLanguage = Syntax.newInstance({
         // Must begin with a digit, since names may begin with an underscore
         INTEGER: /(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*)(?:[iu](?:8|16|32|64|128))?/y,
 
-        // Must come after literals, since their prefixes (e.g. `r` in `r"a"`) are valid names
+        // must come after literals, since their prefixes (e.g. `r` in `r"a"`) are valid names
         ID: /[\p{XID_Start}_]\p{XID_Continue}*/uy,
 
         OPEN_CLOSURE_PARAMS: openClosureParams,

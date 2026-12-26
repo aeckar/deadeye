@@ -1,22 +1,15 @@
 import DocumentInfo from '@/document_info'
 import { Scope } from '@/scope'
 import DocumentInfoService from '@/services/document_info_service'
-import { DocumentContext } from '@/utils/vscode'
+import { ExplorerDataProvider, registerExplorer } from '@/utils/explorer'
 import {
     Event,
     EventEmitter,
     ExtensionContext,
-    Range,
-    Selection,
     TextDocument,
-    TextEditor,
-    TreeDataProvider,
     TreeItem,
     TreeItemCollapsibleState,
-    TreeView,
-    commands,
     window,
-    workspace,
 } from 'vscode'
 
 /**
@@ -54,10 +47,9 @@ class ScopeTreeItem extends TreeItem {
     }
 }
 
-class ScopeTreeDataProvider implements TreeDataProvider<ScopeTreeItem> {
+class ScopeTreeDataProvider implements ExplorerDataProvider<ScopeTreeItem> {
     private _onDidChangeTreeData = new EventEmitter<void>()
     private roots: ScopeTreeItem[] = []
-    treeView?: TreeView<ScopeTreeItem>
 
     // override
     readonly onDidChangeTreeData: Event<void> = this._onDidChangeTreeData.event
@@ -89,19 +81,9 @@ class ScopeTreeDataProvider implements TreeDataProvider<ScopeTreeItem> {
         this._onDidChangeTreeData.fire()
     }
 
-    revealActiveItem(editor: TextEditor) {
-        if (!this.treeView || !DocumentInfoService.get(editor.document)) {
-            return
-        }
-        const offset = editor.document.offsetAt(editor.selection.active)
-        const item = this.findDeepestItem(this.roots, offset)
-        if (item) {
-            this.treeView.reveal(item, {
-                select: true,
-                focus: false,
-                expand: true,
-            })
-        }
+    // override
+    itemAt(offset: number): ScopeTreeItem | undefined {
+        return this.findDeepestItem(this.roots, offset)
     }
 
     private getRootItems(document: TextDocument | undefined): ScopeTreeItem[] {
@@ -169,7 +151,6 @@ class ScopeTreeDataProvider implements TreeDataProvider<ScopeTreeItem> {
     }
 }
 
-//fixme doesnt work for unsaved scratch files with inferred langId
 class ScopeExplorerService {
     private static isActive = false
     private static treeDataProvider = new ScopeTreeDataProvider()
@@ -182,49 +163,7 @@ class ScopeExplorerService {
         }
         this.isActive = true
         await DocumentInfoService.start(ctx)
-        const treeView = window.createTreeView('scopeExplorer', {
-            treeDataProvider: this.treeDataProvider,
-        })
-        this.treeDataProvider.treeView = treeView
-        ctx.subscriptions.push(
-            // Derive tree data from tree view
-            treeView,
-
-            // Jump to scope in active document
-            commands.registerCommand('deadeye.scopeExplorer.jumpTo', (scope: Scope<string>) => {
-                const editor = window.activeTextEditor
-                if (!editor) {
-                    return
-                }
-                const ctx = DocumentContext.newInstance(editor.document)
-                const begin = ctx.pos(scope.begin)
-                const end = ctx.pos(scope.end)
-                editor.selection = new Selection(begin, end)
-                editor.revealRange(new Range(begin, end))
-            }),
-
-            // Refresh on edits in active document
-            workspace.onDidChangeTextDocument(event => {
-                if (event.document === window.activeTextEditor?.document) {
-                    this.treeDataProvider.refresh()
-                }
-            }),
-
-            // Refresh on editor change
-            window.onDidChangeActiveTextEditor(() => this.treeDataProvider.refresh()),
-
-            // Follow the cursor: Expand and select the innermost active scope
-            window.onDidChangeTextEditorSelection(event =>
-                this.treeDataProvider.revealActiveItem(event.textEditor),
-            ),
-
-            // Refresh on open new file or once language is inferred
-            workspace.onDidOpenTextDocument(document => {
-                if (document === window.activeTextEditor?.document) {
-                    this.treeDataProvider.refresh()
-                }
-            }),
-        )
+        registerExplorer(ctx, 'scopeExplorer', this.treeDataProvider)
     }
 }
 

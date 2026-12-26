@@ -39,13 +39,13 @@ function afterImplOrName(...args: Parameters<ScopePredicate>): boolean {
 }
 
 /**
- * Satisfied at the `#` of a complete attribute.
+ * Satisfied when the current token (`#`) begins a complete attribute.
  *
  * Its contents are opaque, so an unfinished one would hide the code after it.
  */
 function atAttribute(tokens: readonly Token[], pos: number): boolean {
     let idx = pos + (tokens[pos + 1]?.kind === 'BANG' ? 2 : 1)
-    if (tokens[pos].kind !== 'HASH' || tokens[idx]?.kind !== 'OPEN_BRAC') {
+    if (tokens[idx]?.kind !== 'OPEN_BRAC') {
         return false
     }
     let depth = 0
@@ -313,7 +313,7 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         boundaries: [CURLIES, PARENS, BRACS],
     },
     procMacro: {
-        require: [atAttribute],
+        require: [either('HASH'), atAttribute],
         boundaries: [BRACS],
         opaque: true,
     },

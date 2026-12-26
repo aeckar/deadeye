@@ -14,9 +14,9 @@
 
 import rustScopes from '@/lang/rust/scopes'
 import rustLanguage from '@/lang/rust/syntax'
-import { ScopeStream } from '@/schema/scopes'
+import { ScopeKind, ScopeStream } from '@/schema/scopes'
 import { Scope } from '@/scope'
-import IntervalTreeService, { itemsAt } from '@/services/interval_tree_service'
+import IntervalTreeService, { IntervalTree, itemsAt } from '@/services/interval_tree_service'
 import * as assert from 'assert'
 
 suite('Rust Scope Stream', () => {
@@ -24,7 +24,7 @@ suite('Rust Scope Stream', () => {
         await IntervalTreeService.start()
     })
 
-    async function parse(src: string) {
+    async function parse(src: string): Promise<IntervalTree<Scope<ScopeKind<typeof rustScopes>>>> {
         return rustScopes.extractScopes(rustLanguage.tokenize(src))
     }
 
@@ -619,7 +619,7 @@ suite('Rust Scope Stream', () => {
     }
 
     test('no two scopes match the same token', () => {
-        // Every construct is nested in every other one, in place of `@`
+        // every construct is nested in every other one, in place of `@`
         const constructs = [
             'struct A { a: [u8; { @ }] }',
             'enum A { B = { @ }, C { d: u8 } }',

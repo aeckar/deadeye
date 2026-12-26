@@ -1,22 +1,15 @@
 import DocumentInfo from '@/document_info'
 import { Token } from '@/schema/syntax'
 import DocumentInfoService from '@/services/document_info_service'
-import { DocumentContext } from '@/utils/vscode'
+import { ExplorerDataProvider, registerExplorer } from '@/utils/explorer'
 import {
     Event,
     EventEmitter,
     ExtensionContext,
     ProviderResult,
-    Range,
-    Selection,
-    TextEditor,
-    TreeDataProvider,
     TreeItem,
     TreeItemCollapsibleState,
-    TreeView,
-    commands,
     window,
-    workspace,
 } from 'vscode'
 
 /**
@@ -47,10 +40,9 @@ class TokenTreeItem extends TreeItem {
     }
 }
 
-class TokenTreeDataProvider implements TreeDataProvider<TokenTreeItem> {
+class TokenTreeDataProvider implements ExplorerDataProvider<TokenTreeItem> {
     private _onDidChangeTreeData = new EventEmitter<void>()
     private items: TokenTreeItem[] = []
-    treeView?: TreeView<TokenTreeItem>
 
     // override
     readonly onDidChangeTreeData: Event<void> = this._onDidChangeTreeData.event
@@ -78,17 +70,6 @@ class TokenTreeDataProvider implements TreeDataProvider<TokenTreeItem> {
         this._onDidChangeTreeData.fire()
     }
 
-    revealActiveItem(editor: TextEditor) {
-        if (!this.treeView) return
-        if (editor.document !== window.activeTextEditor?.document) return
-
-        const offset = editor.document.offsetAt(editor.selection.active)
-        const item = this.findItemAt(offset)
-        if (item) {
-            this.treeView.reveal(item, { select: true, focus: false })
-        }
-    }
-
     private buildItemTree(): TokenTreeItem[] {
         const document = window.activeTextEditor?.document
         if (!document) {
@@ -102,7 +83,8 @@ class TokenTreeDataProvider implements TreeDataProvider<TokenTreeItem> {
     }
 
     /** Tokens are non-overlapping and sorted by `begin`, so binary search is safe. */
-    private findItemAt(offset: number): TokenTreeItem | undefined {
+    // override
+    itemAt(offset: number): TokenTreeItem | undefined {
         let lo = 0
         let hi = this.items.length - 1
         while (lo <= hi) {
@@ -134,49 +116,7 @@ class TokenExplorerService {
         }
         this.isActive = true
         await DocumentInfoService.start(ctx)
-        const treeView = window.createTreeView('tokenExplorer', {
-            treeDataProvider: this.treeDataProvider,
-        })
-        this.treeDataProvider.treeView = treeView
-        ctx.subscriptions.push(
-            // Derive tree data from tree view
-            treeView,
-
-            // Jump to token in active document
-            commands.registerCommand('deadeye.tokenExplorer.jumpTo', (token: Token) => {
-                const editor = window.activeTextEditor
-                if (!editor) {
-                    return
-                }
-                const ctx = DocumentContext.newInstance(editor.document)
-                const begin = ctx.pos(token.begin)
-                const end = ctx.pos(token.end)
-                editor.selection = new Selection(begin, end)
-                editor.revealRange(new Range(begin, end))
-            }),
-
-            // Refresh on edits in active document
-            workspace.onDidChangeTextDocument(event => {
-                if (event.document === window.activeTextEditor?.document) {
-                    this.treeDataProvider.refresh()
-                }
-            }),
-
-            // Refresh on editor change
-            window.onDidChangeActiveTextEditor(() => this.treeDataProvider.refresh()),
-
-            // Follow the cursor: select the active token
-            window.onDidChangeTextEditorSelection(event =>
-                this.treeDataProvider.revealActiveItem(event.textEditor),
-            ),
-
-            // Refresh on open new file or once language is inferred
-            workspace.onDidOpenTextDocument(document => {
-                if (document === window.activeTextEditor?.document) {
-                    this.treeDataProvider.refresh()
-                }
-            }),
-        )
+        registerExplorer(ctx, 'tokenExplorer', this.treeDataProvider)
     }
 }
 

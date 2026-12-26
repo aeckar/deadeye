@@ -4,7 +4,7 @@ import { Member } from '@/utils/types'
 /** Any input to {@link IdRule.resolve}. */
 export type IdRuleResolvable = IdRule | Member<typeof IdRulePreset> | [string, string, boolean?]
 
-// Characters outside of the BMP are tested one half (surrogate) at a time, so any half is allowed
+// characters outside of the BMP are tested one half (surrogate) at a time, so any half is allowed
 const UNICODE_START = /[\p{XID_Start}\p{Surrogate}]/u
 const UNICODE_PART = /[\p{XID_Continue}\p{Surrogate}]/u
 
