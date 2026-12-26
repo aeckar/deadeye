@@ -112,7 +112,7 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
     },
 
     // Functions & Closures
-    fn: {
+    fn: {   // without body: starts at `fn`; with body: starts after `{`
         require: [either('FN')],
         boundaries: [CURLIES],
         terminators: ['SEMICOLON'],

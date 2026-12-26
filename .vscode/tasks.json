@@ -12,10 +12,10 @@
                     "regexp": "^$"
                 },
                 "background": {
-                    // do not ask if we want to wait for pre-launch task `watch`
+                    // wait for the build to finish, so the extension host never loads an old one
                     "activeOnStart": true,
-                    "beginsPattern": "^.*$",
-                    "endsPattern": "^.*$"
+                    "beginsPattern": "build started",
+                    "endsPattern": "built in|[Bb]uild failed"
                 }
             },
             "isBackground": true,
