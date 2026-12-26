@@ -167,6 +167,21 @@ suite('Rust Tokenizer', () => {
         assert.deepStrictEqual(kinds, ['INTEGER'])
     })
 
+    test('digits may be separated by underscores', () => {
+        const kinds = extractKinds(rustLanguage.tokenize('1_000 1_0.0_1 1_0e1_0 0x_FF'))
+        assert.deepStrictEqual(kinds, ['INTEGER', 'FLOAT', 'FLOAT', 'INTEGER'])
+    })
+
+    test('name beginning with an underscore is an identifier', () => {
+        const kinds = extractKinds(rustLanguage.tokenize('_ _a __b _1 _e1'))
+        assert.deepStrictEqual(kinds, ['ID', 'ID', 'ID', 'ID', 'ID'])
+    })
+
+    test('@ in a pattern is a single AT token', () => {
+        const kinds = extractKinds(rustLanguage.tokenize('a @ 1..=5'))
+        assert.deepStrictEqual(kinds, ['ID', 'AT', 'INTEGER', 'RANGE_INCL', 'INTEGER'])
+    })
+
     test('basic float literal', () => {
         const kinds = extractKinds(rustLanguage.tokenize('3.14'))
         assert.deepStrictEqual(kinds, ['FLOAT'])
@@ -190,6 +205,11 @@ suite('Rust Tokenizer', () => {
     test('string literal with escaped quote', () => {
         const kinds = extractKinds(rustLanguage.tokenize('"say \\"hi\\""'))
         assert.deepStrictEqual(kinds, ['STRING'])
+    })
+
+    test('string literal continued on the next line', () => {
+        const kinds = extractKinds(rustLanguage.tokenize('"a \\\n    b" b"c \\\n    d" e'))
+        assert.deepStrictEqual(kinds, ['STRING', 'BYTE_STRING', 'ID'])
     })
 
     test('byte string literal', () => {
@@ -240,6 +260,89 @@ suite('Rust Tokenizer', () => {
         assert.deepStrictEqual(kinds, ['BLOCK_COMMENT'])
     })
 
+    test('nested block comment is a single token', () => {
+        const kinds = extractKinds(rustLanguage.tokenize('/* a /* b */ c */ d'))
+        assert.deepStrictEqual(kinds, ['BLOCK_COMMENT', 'ID'])
+    })
+
+    // =============================================================================================
+    // Closure Parameters
+    // =============================================================================================
+
+    test('| around closure parameters opens and closes them', () => {
+        const kinds = extractKinds(rustLanguage.tokenize('f(|x| x | 1, |y| y)'))
+        assert.deepStrictEqual(kinds, [
+            'ID',
+            'OPEN_PAREN',
+            'OPEN_CLOSURE_PARAMS',
+            'ID',
+            'CLOSE_CLOSURE_PARAMS',
+            'ID',
+            'OR',
+            'INTEGER',
+            'COMMA',
+            'OPEN_CLOSURE_PARAMS',
+            'ID',
+            'CLOSE_CLOSURE_PARAMS',
+            'ID',
+            'CLOSE_PAREN',
+        ])
+    })
+
+    test('| outside of closures is OR', () => {
+        const kinds = extractKinds(rustLanguage.tokenize('a | b || c'))
+        assert.deepStrictEqual(kinds, ['ID', 'OR', 'ID', 'OR_OR', 'ID'])
+        assert.ok(extractKinds(rustLanguage.tokenize('match x { A | B => 1 }')).includes('OR'))
+    })
+
+    test('|| opens and closes empty closure parameters where an expression may begin', () => {
+        const params = ['OPEN_CLOSURE_PARAMS', 'CLOSE_CLOSURE_PARAMS']
+        for (const before of ['', 'move', '(', '=', ',', '{', '&', '&mut', '=> /* a */']) {
+            const src = `${before} || b`
+            const kinds = extractKinds(rustLanguage.tokenize(src))
+            assert.deepStrictEqual(kinds.slice(-3), [...params, 'ID'], src)
+        }
+        assert.deepStrictEqual(extractKinds(rustLanguage.tokenize('|| a || b')), [
+            ...params,
+            'ID',
+            'OR_OR',
+            'ID',
+        ])
+    })
+
+    test('|| after an operand is OR_OR', () => {
+        for (const before of ['a', '1', 'a()', 'a[0]', 'a?', 'true']) {
+            const src = `${before} || b`
+            const kinds = extractKinds(rustLanguage.tokenize(src))
+            assert.deepStrictEqual(kinds.slice(-2), ['OR_OR', 'ID'], src)
+        }
+    })
+
+    test('closure may return a closure or take a pointer', () => {
+        const isPipe = (e: string) => e.endsWith('CLOSURE_PARAMS') || e.startsWith('OR')
+        const pair = ['OPEN_CLOSURE_PARAMS', 'CLOSE_CLOSURE_PARAMS']
+        for (const src of ['|a| |b| c', '|| |b| c', '|a| || c', '|a: *const u8| |b| c']) {
+            const kinds = extractKinds(rustLanguage.tokenize(src)).filter(isPipe)
+            assert.deepStrictEqual(kinds, [...pair, ...pair], src)
+        }
+    })
+
+    test('unfinished closure parameters do not affect later closures', () => {
+        const closure = ['LET', 'ID', 'EQUALS', 'OPEN_CLOSURE_PARAMS', 'ID', 'CLOSE_CLOSURE_PARAMS']
+        const unfinished = ['LET', 'ID', 'EQUALS', 'OPEN_CLOSURE_PARAMS', 'ID']
+
+        // In the same file
+        const kinds = extractKinds(rustLanguage.tokenize('let a = |x; let b = |y| y'))
+        assert.deepStrictEqual(kinds, [...unfinished, 'SEMICOLON', ...closure, 'ID'])
+
+        // In separate files
+        assert.deepStrictEqual(extractKinds(rustLanguage.tokenize('let a = |x')), unfinished)
+        assert.deepStrictEqual(extractKinds(rustLanguage.tokenize('let b = |y| y')), [
+            ...closure,
+            'ID',
+        ])
+    })
+
     // =============================================================================================
     // macro_rules!
     // =============================================================================================
@@ -281,11 +384,16 @@ suite('Rust Tokenizer', () => {
     // =============================================================================================
 
     test('unrecognised input emits UNKNOWN and continues on next line', () => {
-        // `@` is not a valid Rust token; recovery should skip to next line
+        // A backtick is not a valid Rust token; recovery should skip to next line
         // After recovery, `fn` on the next line should still be tokenized
-        const kinds = extractKinds(rustLanguage.tokenize('@\nfn'))
-        assert.ok(kinds.includes('UNKNOWN'), 'expected UNKNOWN for @')
+        const kinds = extractKinds(rustLanguage.tokenize('`\nfn'))
+        assert.ok(kinds.includes('UNKNOWN'), 'expected UNKNOWN for backtick')
         assert.ok(kinds.includes('FN'), 'expected FN after recovery')
+    })
+
+    test('unrecognised line does not affect an indented line after it', () => {
+        const kinds = extractKinds(rustLanguage.tokenize('    #[inline]\n    fn a'))
+        assert.deepStrictEqual(kinds, ['UNKNOWN', 'FN', 'ID'])
     })
 
     // =============================================================================================
@@ -507,6 +615,33 @@ suite('Rust Scope Stream', () => {
         assert.deepStrictEqual(await slices(src, 'fn'), [' a.collect::<Vec<Vec<u8>>>(); ', ' '])
     })
 
+    test('type parameters are matched after `impl` or the name of an item', async () => {
+        const src =
+            'struct A<T>(Vec<T>); enum B<U> { } trait C<V>: D<V> { } type E<W> = F<W>; impl<X> G<X> { }'
+        assert.deepStrictEqual(await slices(src, 'typeParams'), ['T', 'U', 'V', 'W', 'X'])
+    })
+
+    test('type arguments and paths in an item header are not type parameters', async () => {
+        const src = 'impl From<a::B<C>> for D<E> { fn f() { } } struct G(Vec<H>); type I = J<K>;'
+        assert.deepStrictEqual(await slices(src, 'typeParams'), [])
+        assert.deepStrictEqual(await slices(src, 'impl'), [' fn f() { } '])
+    })
+
+    test('generics nested in type parameters are closed', async () => {
+        const src = 'impl<T: A<B<u8>>, U> C { fn f<V: D<u8>>(a: V) { } }'
+        assert.deepStrictEqual(await slices(src, 'typeParams'), ['T: A<B<u8>>, U'])
+        assert.deepStrictEqual(await slices(src, 'fnTypeParams'), ['V: D<u8>'])
+        assert.deepStrictEqual(await slices(src, 'typeArgs'), ['B<u8>', 'u8', 'u8'])
+        assert.deepStrictEqual(await slices(src, 'fn'), [' '])
+    })
+
+    test('type parameters of a fn are not its type arguments or return type', async () => {
+        const src = 'fn f<T: Fn(u8) -> u8>(a: T) -> A<u8> { } fn union<U>(b: U) { }'
+        assert.deepStrictEqual(await slices(src, 'fnTypeParams'), ['T: Fn(u8) -> u8', 'U'])
+        assert.deepStrictEqual(await slices(src, 'fnParams'), ['a: T', 'b: U'])
+        assert.deepStrictEqual(await slices(src, 'returnType'), [' A<u8> '])
+    })
+
     test('shift operators do not open or close generics', async () => {
         const src = 'fn f() { a >> b; 1 << 2; c >>= 3; d >= 4; } fn g() { }'
         assert.deepStrictEqual(await slices(src, 'typeArgs'), [])
@@ -520,6 +655,158 @@ suite('Rust Scope Stream', () => {
             ' if a < b { } let x: bool = a < b; ',
             ' ',
         ])
+    })
+
+    // ========================================================================
+    // Closures
+    // ========================================================================
+
+    test('closure body begins after its parameters close', async () => {
+        const src = 'fn f() { let a = |x: u32| { x + 1 }; b(); } fn g() { }'
+        assert.deepStrictEqual(await slices(src, 'closureParams'), ['x: u32'])
+        assert.deepStrictEqual(await slices(src, 'typeAnno'), [' u32'])
+        assert.deepStrictEqual(await slices(src, 'closure'), [' x + 1 '])
+        assert.deepStrictEqual(await slices(src, 'assignment'), [' |x: u32| { x + 1 }'])
+        assert.deepStrictEqual(await slices(src, 'fn'), [' let a = |x: u32| { x + 1 }; b(); ', ' '])
+    })
+
+    test('closure passed as an argument does not end the enclosing fn', async () => {
+        const src = 'fn f() { a.each(|x: u8| { b(x); }); c(); } fn g() { }'
+        assert.deepStrictEqual(await slices(src, 'typeAnno'), [' u8'])
+        assert.deepStrictEqual(await slices(src, 'closure'), [' b(x); '])
+        assert.deepStrictEqual(await slices(src, 'fn'), [' a.each(|x: u8| { b(x); }); c(); ', ' '])
+    })
+
+    test('type annotation ends where its assignment begins', async () => {
+        const src = 'fn f() { let a: u32 = 1; }'
+        assert.deepStrictEqual(await slices(src, 'typeAnno'), [' u32 '])
+        assert.deepStrictEqual(await slices(src, 'assignment'), [' 1'])
+    })
+
+    test('closure without curlies ends at the bracket or separator after it', async () => {
+        const src =
+            'fn f() { a.map(|h| if h.b() { c(1, 2) } else { h }, 3); let d = |x| x + 1; e(); }'
+        assert.deepStrictEqual(await slices(src, 'closure'), [
+            ' if h.b() { c(1, 2) } else { h }',
+            ' x + 1',
+        ])
+        assert.deepStrictEqual(await slices(src, 'conditional'), [' c(1, 2) '])
+        assert.deepStrictEqual(await slices(src, 'binding'), [' d = |x| x + 1'])
+        assert.deepStrictEqual(await slices(src, 'fn'), [src.slice(8, -1)])
+    })
+
+    test('closure without parameters', async () => {
+        const src = 'fn f() { a(|| b(), move || { c(); }); if d || e { g(); } h(); } fn i() { }'
+        assert.deepStrictEqual(await slices(src, 'closureParams'), ['', ''])
+        assert.deepStrictEqual(await slices(src, 'closure'), [' b()', ' c(); '])
+        assert.deepStrictEqual(await slices(src, 'conditional'), [' g(); '])
+        assert.deepStrictEqual(await slices(src, 'fn'), [src.slice(8, src.indexOf('} fn')), ' '])
+    })
+
+    test('closure with a return type', async () => {
+        const src = 'fn f() { let a = |x: u8| -> u32 { x }; let b = |x| C { d: x }; }'
+        assert.deepStrictEqual(await slices(src, 'returnType'), [' u32 '])
+        assert.deepStrictEqual(await slices(src, 'closure'), [' x ', ' C { d: x }'])
+        assert.deepStrictEqual(await slices(src, 'structLiteral'), [' d: x '])
+    })
+
+    test('closure is not the nearest scope until its parameters end', async () => {
+        for (const src of [
+            'fn f() { a(|b| c); }',
+            'fn f() { a(|b| { c }); }',
+            'fn f() { a(|| c); }',
+        ]) {
+            const inside = itemsAt(await parse(src), src.lastIndexOf('|')) as Scope<string>[]
+            assert.strictEqual(inside.at(-1)?.kind, 'closureParams', src)
+        }
+    })
+
+    // ========================================================================
+    // Nested brackets
+    // ========================================================================
+
+    test('tuple in parameters does not end them', async () => {
+        const src = 'fn f(a: (u8, u8), b: u8) { }'
+        assert.deepStrictEqual(await slices(src, 'fnParams'), ['a: (u8, u8), b: u8'])
+        assert.deepStrictEqual(await slices(src, 'typeAnno'), [' (u8, u8)', ' u8'])
+    })
+
+    test('semicolon in an array type does not end the enclosing scopes', async () => {
+        const src = 'fn f() { let a: [u8; 4] = b; }'
+        assert.deepStrictEqual(await slices(src, 'typeAnno'), [' [u8; 4] '])
+        assert.deepStrictEqual(await slices(src, 'binding'), [' a: [u8; 4] = b'])
+        assert.deepStrictEqual(await slices(src, 'assignment'), [' b'])
+    })
+
+    test('bare block does not end the enclosing fn', async () => {
+        const src = 'fn f() { { a(); } b(); } fn g() { }'
+        assert.deepStrictEqual(await slices(src, 'fn'), [' { a(); } b(); ', ' '])
+    })
+
+    test('unfinished brackets do not affect the next fn', async () => {
+        for (const body of [' a(b; ', ' let a = [1, 2; b(); ', ' if a(b { c(); } ', ' a); b]; ']) {
+            const src = `fn f() {${body}} fn g(x: u8) { }`
+            assert.deepStrictEqual(await slices(src, 'fn'), [body, ' '])
+            assert.deepStrictEqual(await slices(src, 'typeAnno'), [' u8'])
+        }
+    })
+
+    test('stray close paren does not end the block around it', async () => {
+        const src = 'fn f() { a(|| { b); c(); }); d(); } fn g() { }'
+        assert.deepStrictEqual(await slices(src, 'fn'), [' a(|| { b); c(); }); d(); ', ' '])
+    })
+
+    test('*const pointer is not a constant', async () => {
+        const src = 'fn f(a: *const u8) -> *const u8 { b } fn g(c: u8) { }'
+        assert.deepStrictEqual(await slices(src, 'constBinding'), [])
+        assert.deepStrictEqual(await slices(src, 'constBlock'), [])
+        assert.deepStrictEqual(await slices(src, 'typeAnno'), [' *const u8', ' u8'])
+        assert.deepStrictEqual(await slices(src, 'fn'), [' b ', ' '])
+    })
+
+    test('const generics are not constants', async () => {
+        const src =
+            'impl<T, const N: usize> A<T, N> { fn f<const M: u8>(a: [T; N]) { } } fn g() { }'
+        assert.deepStrictEqual(await slices(src, 'constBinding'), [])
+        assert.deepStrictEqual(await slices(src, 'constBlock'), [])
+        assert.deepStrictEqual(await slices(src, 'impl'), [' fn f<const M: u8>(a: [T; N]) { } '])
+        assert.deepStrictEqual(await slices(src, 'fnParams'), ['a: [T; N]', ''])
+        assert.deepStrictEqual(await slices(src, 'fn'), [' ', ' '])
+    })
+
+    test('constant has a type annotation and an assignment', async () => {
+        const src =
+            'const A: [u8; 2] = [1, 2]; const B: C = C { d: 1 }; fn f() { const E: u8 = 3; }'
+        assert.deepStrictEqual(await slices(src, 'typeAnno'), [' [u8; 2] ', ' C ', ' u8 '])
+        assert.deepStrictEqual(await slices(src, 'assignment'), [' [1, 2]', ' C { d: 1 }', ' 3'])
+        assert.deepStrictEqual(await slices(src, 'structAssignment'), [' 1 '])
+        assert.deepStrictEqual(await slices(src, 'constBinding'), [
+            ' A: [u8; 2] = [1, 2]',
+            ' B: C = C { d: 1 }',
+            ' E: u8 = 3',
+        ])
+    })
+
+    test('associated constant without a value has a type annotation', async () => {
+        const src = 'trait A { const B: u8; fn f(); }'
+        assert.deepStrictEqual(await slices(src, 'typeAnno'), [' u8'])
+        assert.deepStrictEqual(await slices(src, 'assignment'), [])
+        assert.deepStrictEqual(await slices(src, 'trait'), [' const B: u8; fn f(); '])
+    })
+
+    test('struct literal in the header of a conditional must be in brackets', async () => {
+        const src = 'fn f() { if a(|b| C { d: b }) { e(); } if g { h(); } }'
+        assert.deepStrictEqual(await slices(src, 'structLiteral'), [' d: b '])
+        assert.deepStrictEqual(await slices(src, 'closure'), [' C { d: b }'])
+        assert.deepStrictEqual(await slices(src, 'conditional'), [' e(); ', ' h(); '])
+    })
+
+    test('items nested in a fn are not struct literals', async () => {
+        const src = 'fn f() { struct A; struct B { c: u8 } impl B { } let d = B { c: 1 }; }'
+        assert.deepStrictEqual(await slices(src, 'struct'), [' A', ' c: u8 '])
+        assert.deepStrictEqual(await slices(src, 'impl'), [' '])
+        assert.deepStrictEqual(await slices(src, 'typeAnno'), [' u8 '])
+        assert.deepStrictEqual(await slices(src, 'structLiteral'), [' c: 1 '])
     })
 
     // ========================================================================

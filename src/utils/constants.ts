@@ -4,6 +4,7 @@
 export const CURLIES = Object.freeze(['OPEN_CURLY', 'CLOSE_CURLY'] as const)
 export const ANGLES = Object.freeze(['OPEN_ANGLE', 'CLOSE_ANGLE'] as const)
 export const PARENS = Object.freeze(['OPEN_PAREN', 'CLOSE_PAREN'] as const)
+export const BRACS = Object.freeze(['OPEN_BRAC', 'CLOSE_BRAC'] as const)
 export const TRIVIA = Object.freeze(['LINE_COMMENT', 'BLOCK_COMMENT'] as const)
 export const ALPHA = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
 export const DIGIT = '0123456789'

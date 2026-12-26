@@ -5,12 +5,32 @@ import {
     eitherOpen,
     eitherParent,
     eitherPrimed,
+    noneAfter,
     noneOpen,
     noneParent,
     nonePrimed,
+    ScopePredicate,
     ScopeRegistry,
 } from '@/schema/scopes'
-import { ANGLES, CURLIES } from '@/utils/constants'
+import { UnknownTokenKind } from '@/schema/syntax'
+import { CURLIES } from '@/utils/constants'
+
+/** Excludes pointers (`*const T`) and const generics (`<T, const N: usize>`). */
+const notConstType = noneAfter('ASTERISK', 'OPEN_ANGLE', 'COMMA')
+
+/**
+ * Satisfied directly after the name in any of the given item declarations.
+ *
+ * Tells type parameters apart from type arguments, such as in `struct A(Vec<T>)`.
+ */
+function afterNameOf(...items: readonly UnknownTokenKind[]): ScopePredicate {
+    return (tokens, pos) => items.some(e => e === tokens[pos - 2]?.kind)
+}
+
+/** Satisfied where the type parameters of an item other than `fn` may begin. */
+const afterImplOrName: ScopePredicate = (tokens, pos, ...rest) =>
+    tokens[pos - 1]?.kind === 'IMPL' ||
+    afterNameOf('STRUCT', 'UNION', 'ENUM', 'TRAIT', 'TYPE')(tokens, pos, ...rest)
 
 /**
  * Completion resolvers must themselves check if in condition,
@@ -21,6 +41,7 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
     struct: {
         require: [either('STRUCT', 'UNION')],
         boundaries: [CURLIES],
+        terminators: ['SEMICOLON'],
     },
     enum: {
         require: [either('ENUM')],
@@ -48,16 +69,18 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
 
     // Generics & Type Annotations
     typeParams: {
-        require: [either('PATH_SEP'), eitherPrimed('struct', 'impl', 'trait', 'type', 'enum')],
-        boundaries: [ANGLES],
-        once: true,
+        require: [either('OPEN_ANGLE'), afterImplOrName],
+        boundaries: ['CLOSE_ANGLE'],
     },
     fnTypeParams: {
-        require: [either('OPEN_ANGLE'), eitherPrimed('fn'), noneOpen('fnParams')],
+        require: [either('OPEN_ANGLE'), afterNameOf('FN')],
         boundaries: ['CLOSE_ANGLE'],
     },
     typeArgs: {
-        require: [either('OPEN_ANGLE'), eitherParent('typeAnno', 'typeArgs', 'fnTypeArgs')],
+        require: [
+            either('OPEN_ANGLE'),
+            eitherParent('typeAnno', 'typeArgs', 'fnTypeArgs', 'typeParams', 'fnTypeParams'),
+        ],
         boundaries: ['CLOSE_ANGLE'],
     },
     fnTypeArgs: {
@@ -67,10 +90,25 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
     typeAnno: {
         require: [
             either('COLON'),
-            eitherOpen('binding', 'fnParams', 'struct', 'enumEntryStruct'),
+            eitherOpen(
+                'binding',
+                'constBinding',
+                'fnParams',
+                'closureParams',
+                'struct',
+                'enumEntryStruct',
+            ),
             noneParent('structLiteral'), // matched by `structAssignment`
         ],
-        boundaries: ['CLOSE_PAREN', 'CLOSE_CURLY', 'CLOSE_ANGLE', 'COMMA', 'EQUALS', 'SEMICOLON'],
+        boundaries: [
+            'CLOSE_PAREN',
+            'CLOSE_CURLY',
+            'CLOSE_ANGLE',
+            'CLOSE_CLOSURE_PARAMS',
+            'COMMA',
+            'EQUALS',
+            'SEMICOLON',
+        ],
     },
 
     // Functions & Closures
@@ -80,12 +118,12 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         terminators: ['SEMICOLON'],
     },
     fnParams: {
-        require: [either('OPEN_PAREN'), eitherPrimed('fn')],
+        require: [either('OPEN_PAREN'), eitherPrimed('fn'), noneOpen('fnTypeParams')],
         boundaries: ['CLOSE_PAREN'],
         once: true,
     },
     returnType: {
-        require: [either('THIN_ARROW'), eitherPrimed('fn')],
+        require: [either('THIN_ARROW'), eitherPrimed('fn', 'closure'), noneOpen('fnTypeParams')],
         boundaries: ['OPEN_CURLY', 'SEMICOLON'],
         flatten: ['fn'],
         once: true,
@@ -115,13 +153,13 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         boundaries: ['SEMICOLON', 'OPEN_CURLY' /* ignores `structLiteral` patterns */],
     },
     assignment: {
-        require: [either('EQUALS'), eitherOpen('binding')],
+        require: [either('EQUALS'), eitherOpen('binding', 'constBinding')],
         boundaries: ['SEMICOLON', 'OPEN_CURLY'],
-        flatten: ['binding'],
+        flatten: ['binding', 'constBinding'],
         once: true,
     },
     constBinding: {
-        require: [either('CONST'), eitherBefore('ID')],
+        require: [either('CONST'), eitherBefore('ID'), notConstType],
         boundaries: ['SEMICOLON'],
     },
     structLiteral: {
@@ -130,6 +168,7 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
             eitherBefore('OPEN_CURLY'),
             eitherOpen('assignment', 'fn'),
             nonePrimed('conditional', 'loop', 'whileLoop', 'forLoop', 'match'),
+            nonePrimed('struct', 'enum', 'trait', 'impl', 'mod'), // items nested in a function
             noneOpen('returnType'),
         ],
         boundaries: [CURLIES],
@@ -178,7 +217,7 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         flatten: ['fn'],
     },
     constBlock: {
-        require: [either('CONST')],
+        require: [either('CONST'), notConstType],
         boundaries: [CURLIES],
         flatten: ['fn'],
     },

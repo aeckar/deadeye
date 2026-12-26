@@ -1,67 +1,74 @@
 import { IdRule } from '@/id_rule'
-import { Syntax } from '@/schema/syntax'
+import { Syntax, Token } from '@/schema/syntax'
 import Tape from '@/tape'
-import { isLetter } from '@/utils/char_type'
+import { TRIVIA } from '@/utils/constants'
 
-// Shared nesting state for `|params|` — a single depth flag is sufficient because
-// Rust's grammar never lets one closure's parameter list contain another bare `|`
-// (closure *types* in signatures use `Fn(..) -> ..`, not sigil form).
+// Whether `|` opens or closes `|params|` is derived from the previous tokens.
+// Nesting is not tracked because Rust's grammar never lets one closure's parameter list
+// contain another bare `|` (closure *types* in signatures use `Fn(..) -> ..`, not sigil form).
+//
+// The `||` of a closure without parameters is matched as an opener followed by a closer.
 export const { openClosureParams, closeClosureParams } = (() => {
-    let depth = 0
+    // Tokens that cannot be inside a parameter list.
+    // Limits how far an unfinished list (e.g. `let a = |x`) can affect the code after it.
+    // Does not include `CONST`, since parameters may be pointers (`*const T`).
+    const PARAMS_END: readonly string[] = ['CLOSE_CLOSURE_PARAMS', 'LET', 'FN']
 
-    // Heuristic: tokens/keywords after which `|` starts a new expression
+    // Heuristic: tokens after which `|` starts a new expression
     // (and therefore opens params) rather than continuing one as bitwise-or.
-    const EXPR_START_SYMBOLS = ['=>', '&&', '||', '=', '(', ',', '{', ';', ':'] as const
-    const EXPR_START_KEYWORDS = ['return', 'move'] as const
+    const EXPR_START: readonly string[] = [
+        'FAT_ARROW',
+        'AND_AND',
+        'OR_OR',
+        'EQUALS',
+        'COMMA',
+        'SEMICOLON',
+        'COLON',
+        'OPEN_PAREN',
+        'OPEN_BRAC',
+        'OPEN_CURLY',
+        'CLOSE_CLOSURE_PARAMS', // closure returning a closure
+        'AND', // `&|x| ..`
+        'MUT', // `&mut |x| ..`
+        'RETURN',
+        'BREAK',
+        'MOVE',
+        'ASYNC',
+        'STATIC',
+    ]
 
-    function expectsExpr(tape: Tape): boolean {
-        let i = tape.pos - 1
-        while (i >= 0 && Tape.isWs(tape.raw[i])) {
-            i -= 1
+    function expectsExpr(tokens: readonly Token[]): boolean {
+        let idx = tokens.length - 1
+        while (idx >= 0 && (TRIVIA as readonly string[]).includes(tokens[idx].kind)) {
+            idx -= 1
         }
-        if (i < 0) {
-            // start of source
-            return true
-        }
-        for (const sym of EXPR_START_SYMBOLS) {
-            if (tape.raw.startsWith(sym, i - sym.length + 1)) {
+        return idx < 0 || EXPR_START.includes(tokens[idx].kind)
+    }
+
+    function isInParams(tokens: readonly Token[]): boolean {
+        for (let idx = tokens.length - 1; idx >= 0; --idx) {
+            const kind: string = tokens[idx].kind
+            if (kind === 'OPEN_CLOSURE_PARAMS') {
                 return true
             }
-        }
-        for (const kword of EXPR_START_KEYWORDS) {
-            const kwordStart = i - kword.length + 1
-            if (kwordStart >= 0 && tape.raw.startsWith(kword, kwordStart)) {
-                const before = tape.raw[kwordStart - 1]
-                if (before === undefined || !isLetter(before)) {
-                    return true
-                }
+            if (PARAMS_END.includes(kind)) {
+                return false
             }
         }
         return false
     }
 
-    // Excludes `||` (empty-param closure / bool-or, handled elsewhere) and `|=`.
-    function isBarePipe(tape: Tape): boolean {
-        return tape.isAt('|') && !tape.isAt('||') && !tape.isAt('|=')
-    }
-
     return {
-        openClosureParams(tape: Tape): string {
-            if (tape.pos === 0) {
-                // reset for each fresh tokenize() pass
-                depth = 0
-            }
-            if (depth > 0 || !isBarePipe(tape) || expectsExpr(tape)) {
+        openClosureParams(tape: Tape, tokens: readonly Token[]): string {
+            if (!tape.isAt('|') || !expectsExpr(tokens) || isInParams(tokens)) {
                 return ''
             }
-            depth += 1
             return tape.consumeAt('|')
         },
-        closeClosureParams(tape: Tape): string {
-            if (depth === 0 || !isBarePipe(tape)) {
+        closeClosureParams(tape: Tape, tokens: readonly Token[]): string {
+            if (!tape.isAt('|') || !isInParams(tokens)) {
                 return ''
             }
-            depth -= 1
             return tape.consumeAt('|')
         },
     }
@@ -174,16 +181,17 @@ export const rustLanguage = Syntax.newInstance({
         TURBOFISH: '::<',
         PATH_SEP: '::',
         QMARK: '?',
+        AT: '@',
         RANGE_INCL: '..=',
         RANGE: '..',
-        FLOAT: /[0-9_]+\.[0-9_]+(?:[eE][-+]?[0-9_]+)?(?:f(?:16|32|64|128))?|[0-9_]+[eE][-+]?[0-9_]+(?:f(?:16|32|64|128))?/y,
+        FLOAT: /[0-9][0-9_]*\.[0-9][0-9_]*(?:[eE][-+]?[0-9_]+)?(?:f(?:16|32|64|128))?|[0-9][0-9_]*[eE][-+]?[0-9_]+(?:f(?:16|32|64|128))?/y,
         LIFETIME: /'[a-zA-Z_][a-zA-Z0-9_]*(?!')/y,
         RAW_IDENT: /r#[a-zA-Z_][a-zA-Z0-9_]*/y,
         DOLLAR: '$',
         LINE_COMMENT: /\/\/.*/y,
         // Patterns safely bypass escaped interior quotes, \" and \'
-        STRING: /"(?:[^"\\]|\\.)*"/y,
-        BYTE_STRING: /b"(?:[^"\\]|\\.)*"/y,
+        STRING: /"(?:[^"\\]|\\[\s\S])*"/y,
+        BYTE_STRING: /b"(?:[^"\\]|\\[\s\S])*"/y,
         BYTE_CHAR: /b'(?:[^'\\]|\\.)'/y,
 
         // Raw strings: r"...", r#"..."#, r##"..."##, and their byte-string forms.
@@ -193,10 +201,13 @@ export const rustLanguage = Syntax.newInstance({
         RAW_BYTE_STRING: /r?b#{0,8}"[\s\S]*?"#{0,8}/y,
 
         // Hex/Binary/Octal checked BEFORE base-10 to prevent early '0' cutoff
-        INTEGER: /(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9_]+)(?:[iu](?:8|16|32|64|128))?/y,
+        // Must begin with a digit, since names may begin with an underscore
+        INTEGER: /(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*)(?:[iu](?:8|16|32|64|128))?/y,
 
         OPEN_CLOSURE_PARAMS: openClosureParams,
         CLOSE_CLOSURE_PARAMS: closeClosureParams,
+        OR_OR: tape => tape.consumeAt('||'),
+        OR: tape => tape.consumeAt('|'),
         BLOCK_COMMENT: blockComment,
     },
     inherit: [

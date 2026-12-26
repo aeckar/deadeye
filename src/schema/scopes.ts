@@ -6,7 +6,7 @@ import { Syntax, Tag, Token, UnknownTokenKind } from '@/schema/syntax'
 import { Scope } from '@/scope'
 import IntervalTreeService, { IntervalTree } from '@/services/interval_tree_service'
 import { entries } from '@/utils/collections'
-import { TRIVIA } from '@/utils/constants'
+import { BRACS, CURLIES, PARENS, TRIVIA } from '@/utils/constants'
 import { beautify, getCallerName } from '@/utils/diagnostics'
 import { LogLevel } from 'vscode'
 
@@ -48,6 +48,20 @@ export function eitherBefore(...pool: readonly UnknownTokenKind[]): ScopePredica
     }
 }
 
+/**
+ * Satisfied when none of the given tokens
+ * is the previous non-trivial token (not ending in '_COMMENT').
+ */
+export function noneAfter(...pool: readonly UnknownTokenKind[]): ScopePredicate {
+    return (tokens, pos) => {
+        let idx = pos - 1
+        while (idx >= 0 && (TRIVIA as readonly UnknownTokenKind[]).includes(tokens[idx].kind)) {
+            idx -= 1
+        }
+        return idx < 0 || !pool.includes(tokens[idx].kind)
+    }
+}
+
 /** Satisfied when any one of the given scopes is primed. */
 export function eitherPrimed(...pool: readonly UnknownScopeKind[]): ScopePredicate {
     return (_, __, stream, info) => {
@@ -61,10 +75,17 @@ export function eitherPrimed(...pool: readonly UnknownScopeKind[]): ScopePredica
     }
 }
 
-/** Satisfied when none of the given scopes are primed. */
+/**
+ * Satisfied when none of the given scopes are primed.
+ *
+ * Ignores scopes primed outside of the brackets enclosing the current token,
+ * since the token cannot open them (e.g. `Foo {` in `if f(Foo { .. }) { .. }`).
+ */
 export function nonePrimed(...scopes: readonly UnknownScopeKind[]): ScopePredicate {
     return (_, __, stream) => {
-        const target = stream.unclosed.find(u => !u.isOpen && scopes.some(p => p === u.query.kind))
+        const target = stream.unclosed.find(
+            u => !u.isOpen && u.depth >= stream.depth && scopes.some(p => p === u.query.kind),
+        )
         return target === undefined
     }
 }
@@ -211,7 +232,7 @@ export class ScopeInfo<ScopeKind extends string> {
          * The tags of the tokens that can be matched to unconditionally close a scope,
          * including if it has not been opened yet.
          *
-         * If the scope was never opened, the region the scope covers extends to the scope marker.
+         * If the scope was never opened, the region the scope covers begins after the scope marker.
          */
         readonly terminatorPool: readonly Tag[],
 
@@ -330,10 +351,19 @@ export class ScopeRegistry<ScopeKind extends string> {
     extractScopes(tokens: readonly Token[]): IntervalTree<Scope<ScopeKind>> {
         const stream = ScopeStream.newInstance<ScopeKind>(tokens, this.langCallback())
         while (!stream.isExhausted()) {
+            // Close finished scopes first, so that a scope beginning at the same token
+            // (e.g. `closure` after `closureParams`) is not nested inside them and discarded
+            const isUsed = stream.closeFinished()
             for (const query of this.entries) {
-                if (stream.parse(query)) break
+                if (stream.parse(query)) {
+                    break
+                }
             }
-            stream.collect()
+            if (isUsed) {
+                stream.adv()
+            } else {
+                stream.collect()
+            }
         }
         stream.finish()
         return stream.closed
@@ -344,9 +374,15 @@ export class ScopeRegistry<ScopeKind extends string> {
 // Scope Analysis
 // =============================================================================================
 
+/**
+ * Brackets that count towards nesting depth.
+ *
+ * Angle brackets are excluded, as they may also be comparison operators.
+ */
+const NESTING_KINDS: ReadonlySet<UnknownTokenKind> = new Set([...PARENS, ...BRACS, ...CURLIES])
+
 /** A scope in the `unclosed` stack of {@link ScopeStream} */
 export class UnclosedScope<ScopeKind extends string> {
-    private _begin?: number
     private _expectedClose?: readonly Tag[]
     private _isOpen: boolean = false
     private _isReopened: boolean = false
@@ -356,21 +392,33 @@ export class UnclosedScope<ScopeKind extends string> {
         readonly query: ScopeInfo<ScopeKind>,
         readonly markerPos: number,
         readonly markerTokenPos: number,
+        private _begin: number,
+        private _depth: number,
     ) {}
 
     static newInstance<ScopeKind extends string>(
         query: ScopeInfo<ScopeKind>,
         marker: Token,
         markerTokenPos: number,
+        depth: number,
     ): UnclosedScope<ScopeKind> {
-        const self = new this(query, marker.begin, markerTokenPos)
+        const self = new this(query, marker.begin, markerTokenPos, marker.end, depth)
         if (query.isOpenByDefault) {
-            self.open(marker.end, query.closeKinds!)
+            self.open(marker.end, query.closeKinds!, depth)
         }
         return self
     }
 
-    get begin(): number | undefined {
+    /**
+     * How many brackets enclose the contents of this scope.
+     *
+     * Tokens nested any deeper cannot open or close it.
+     */
+    get depth(): number {
+        return this._depth
+    }
+
+    get begin(): number {
         return this._begin
     }
 
@@ -404,30 +452,22 @@ export class UnclosedScope<ScopeKind extends string> {
     }
 
     /** Can be called a second time to declare a scope to be open at a later token. */
-    open(begin: number, expectedClose: readonly Tag[]) {
+    open(begin: number, expectedClose: readonly Tag[], depth: number) {
         if (this._isOpen) {
             this._isReopened = true
         }
         this._begin = begin
         this._expectedClose = expectedClose
+        this._depth = depth
         this._isOpen = true
     }
 
     close(end: number): Scope<ScopeKind> {
-        if (this.begin !== undefined) {
-            return Scope.newInstance(
-                this.query.kind,
-                this.markerPos,
-                this.markerTokenPos,
-                this.begin!,
-                end,
-            )
-        }
         return Scope.newInstance(
             this.query.kind,
             this.markerPos,
             this.markerTokenPos,
-            this.markerPos,
+            this.begin,
             end,
         )
     }
@@ -450,6 +490,14 @@ export class ScopeStream<ScopeKind extends string> {
     /** The parts of the current token, or only the token itself if it is not split. */
     private parts: readonly Token[]
     private partIdx = 0
+
+    /** All unclosed brackets before the current token. */
+    private readonly brackets: Token[] = []
+
+    private _depth = 0
+
+    /** Whether the current token closes one of the unclosed brackets. */
+    private isBracketEnd = false
     private readonly deactivationQueue: UnclosedScope<ScopeKind>[] = []
 
     /** Permitted to be mutable when passed to predicates. */
@@ -481,6 +529,11 @@ export class ScopeStream<ScopeKind extends string> {
         return this._pos
     }
 
+    /** How many brackets enclose the current token. Brackets enclose their own closer. */
+    get depth(): number {
+        return this._depth
+    }
+
     constrainOnce(target: UnclosedScope<ScopeKind> | undefined) {
         if (!target) {
             return
@@ -499,9 +552,43 @@ export class ScopeStream<ScopeKind extends string> {
         if (this.partIdx < this.parts.length) {
             return
         }
+        const tok = this.tokens[this._pos]
+        if (this.isBracketEnd) {
+            this.brackets.length = this.depth - 1 // discards unfinished brackets inside
+        } else if (tok.isOpenBracket() && NESTING_KINDS.has(tok.kind)) {
+            this.brackets.push(tok)
+        }
         this._pos += 1
         this.partIdx = 0
         this.parts = this.split()
+        this.updateDepth()
+    }
+
+    /** Updates `depth` and `isBracketEnd` for the current token. */
+    private updateDepth() {
+        this._depth = this.brackets.length
+        this.isBracketEnd = false
+        const tok = this.tokens[this._pos]
+        if (!tok?.isCloseBracket() || !NESTING_KINDS.has(tok.kind)) {
+            return
+        }
+        for (let idx = this.brackets.length - 1; idx >= 0; --idx) {
+            const open = this.brackets[idx]
+            if (open.bracketHash === ~tok.bracketHash) {
+                this._depth = idx + 1
+                this.isBracketEnd = true
+                return
+            }
+            if (open.kind === 'OPEN_CURLY') {
+                return // a stray `)` or `]` cannot end a block
+            }
+        }
+    }
+
+    /** Returns how many brackets enclose the contents of a scope beginning at the current token. */
+    private innerDepth(): number {
+        const tok = this.cur()!
+        return tok.isOpenBracket() && NESTING_KINDS.has(tok.kind) ? this.depth + 1 : this.depth
     }
 
     /**
@@ -583,7 +670,7 @@ export class ScopeStream<ScopeKind extends string> {
                 return false
             }
         }
-        const scope = UnclosedScope.newInstance(info, cur, this.pos)
+        const scope = UnclosedScope.newInstance(info, cur, this.pos, this.innerDepth())
         this.unclosed.push(scope)
         if (log.logLevel === LogLevel.Trace) {
             // check once in production
@@ -626,11 +713,36 @@ export class ScopeStream<ScopeKind extends string> {
     }
 
     /**
+     * Closes every open scope at the top of the stack that ends at the current token.
+     *
+     * This function should be called at the start of every iteration
+     * of the scope extraction loop. Does not advance the token stream.
+     *
+     * @returns `true` if the token belonged to the last scope closed,
+     * and so must not open or close any other scope on the stack.
+     */
+    closeFinished(): boolean {
+        const tok = this.cur()
+        if (!tok) {
+            return false
+        }
+        let top = this.unclosed.at(-1)
+        while (top?.isOpen && this.depth <= top.depth && top.expectedClose?.includes(tok.tag)) {
+            this.closeAt(this.unclosed.length - 1, tok.begin)
+            if (this.isOwnBracket(top, tok)) {
+                return true
+            }
+            top = this.unclosed.at(-1)
+        }
+        return false
+    }
+
+    /**
      * Opens or closes the topmost scope (as well as any flattened scopes)
      * depending on the current token.
      *
      * This function should be called at the end of every iteration
-     * of the scope extraction loop.
+     * of the scope extraction loop, unless the token was used up by {@link closeFinished}.
      *
      * Unexpected openers or closers belonging to any incomplete scope that is
      * not the top scope should close/open that scope and discard all that are above.
@@ -697,9 +809,17 @@ export class ScopeStream<ScopeKind extends string> {
         // Attempt to close top scope by matching to any expected closer
         // Top scope was opened by previous call
         if (top.isOpen) {
+            if (this.depth > top.depth) {
+                return false // nested inside top scope
+            }
             if (top.expectedClose?.includes(tag)) {
                 this.closeAt(unclosed.length - 1, start.begin)
                 return !this.isOwnBracket(top, start)
+            }
+            if (this.isBracketEnd) {
+                // Scope is unfinished, but the bracket enclosing it ends here
+                this.closeAt(unclosed.length - 1, start.begin)
+                return true
             }
             return false
         }
@@ -707,17 +827,21 @@ export class ScopeStream<ScopeKind extends string> {
         // Find topmost scope that can be resolved, then discard all that are above
         for (let idx = unclosed.length - 1; idx >= 0; --idx) {
             const scope = unclosed[idx]
+            if (this.depth > scope.depth) {
+                continue // nested inside this scope
+            }
             for (const boundaries of scope.query.boundariesPool) {
                 // Attempt to open scope by matching to opener
                 //todo if tag is boundaries  open and inp nt scope  is open  or nt scope  is reopened  [ENTER]
                 //todo highlight identifiers that may conflict ('if' prefix, 'is', 'vecof')
                 if (tag === boundaries.open && (!scope.isOpen || !scope.isReopened)) {
-                    scope.open(start.end, [boundaries.close])
+                    const depth = this.innerDepth()
+                    scope.open(start.end, [boundaries.close], depth)
                     for (idx -= 1; idx >= 0; --idx) {
                         if (!unclosed.at(idx)?.query.flatten?.includes(scope.query.kind)) {
                             break
                         }
-                        unclosed[idx].open(start.end, [boundaries.close])
+                        unclosed[idx].open(start.end, [boundaries.close], depth)
                     }
                     return true
                 }

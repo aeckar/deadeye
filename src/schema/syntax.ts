@@ -245,8 +245,15 @@ export class Token extends Span {
 // Language (Lexer) Description
 // =============================================================================================
 
-/** Parses tokens manually as a last resort when strings and regexes will not suffice. */
-export type TokenResolver = (tape: Tape) => string
+/**
+ * Parses tokens manually as a last resort when strings and regexes will not suffice.
+ * 
+ * Returns the matching substring, or an empty string if resolution fails.
+ *
+ * Resolvers should not store state between calls, since tokenization may begin mid-file.
+ * If context is needed, derive it from `tokens`, which contains every token before the tape position.
+ */
+export type TokenResolver = (tape: Tape, tokens: readonly Token[]) => string
 
 /**
  * Configuration parameter for {@link Syntax}.
@@ -303,7 +310,11 @@ export class Syntax {
         /** Tokens matching regular expressions. */
         private readonly patterns: Map<TokenKind, Tagged<RegExp>>,
 
-        /** Tokens matched by manipulating a tape. */
+        /**
+         * Tokens matched by manipulating a tape.
+         * 
+         * After executing the resolver, the position of the tape is restored.
+         */
         private readonly resolvers: Map<TokenKind, Tagged<TokenResolver>>,
 
         /**
@@ -333,6 +344,7 @@ export class Syntax {
             ...[...keywords].map(([kind, kword]) => [kind, kword.tag] as const),
             ...[...strings].map(([kind, text]) => [kind, text.tag] as const),
             ...[...patterns].map(([kind, pattern]) => [kind, pattern.tag] as const),
+            ...[...resolvers].map(([kind, resolver]) => [kind, resolver.tag] as const),
             [Token.UNKNOWN_KIND, Token.UNKNOWN_TAG],
         ])
 
@@ -398,6 +410,8 @@ export class Syntax {
      * - **String:** Longer queries are matched first
      * - **Pattern:** Declaration order, declared first
      *
+     * Inherited tokens can be overriden
+     * 
      * # Implementation
      *
      * An attempt was made to enforce vocabulary inheritance rules, but the consequences were:
@@ -426,15 +440,24 @@ export class Syntax {
         for (const parent of cfg.inherit ?? []) {
             const lang = Syntax.resolve(parent)
             for (const [kind, text] of lang.strings.entries()) {
+                if (kind in cfg.declare) {  // allow overrides
+                    continue
+                }
                 strings[kind] = tagger.tag(text.value)
             }
 
             // For keywords and patterns, collect from parent as last step to ensure
             // locally defined tokens are parsed first.
             for (const [kind, pattern] of lang.patterns.entries()) {
+                if (kind in cfg.declare) {
+                    continue
+                }
                 patterns[kind] = tagger.tag(pattern.value)
             }
             for (const [kind, resolver] of lang.resolvers.entries()) {
+                if (kind in cfg.declare) {
+                    continue
+                }
                 resolvers[kind] = tagger.tag(resolver.value)
             }
             for (const [_, kword] of lang.keywords) {
@@ -519,9 +542,12 @@ export class Syntax {
             // 4. Test Resolvers
             for (const [kind, resolver] of this.resolvers.entries()) {
                 const { tag, value } = resolver
-                const match = value(tape)
+                const pos = tape.pos
+                const match = value(tape, buf)
+                tape.pos = pos
                 if (match.length !== 0) {
                     buf.push(Token.newInstance(tape.pos, match.length, tag, kind as TokenKind))
+                    tape.pos += match.length
                     break
                 }
             }
@@ -543,6 +569,7 @@ export class Syntax {
                 tape.pos += 1
             }
             buf.push(Token.unknown(start, tape.pos - start))
+            this.skip(tape)
         }
         return buf
     }
