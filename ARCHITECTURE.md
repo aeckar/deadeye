@@ -1,5 +1,7 @@
 # Architecture
 
+Explains how the code is organized. For the reasoning behind major decisions, see [`DESIGN.md`](DESIGN.md).
+
 ## Overview
 
 ```mermaid
@@ -175,6 +177,8 @@ graph TD
     ScopeRegistry --> CompletionRegistry
 ```
 
+The tokenizer, scope registry, and language targets should not use commands, events, edits, or UI from the VS Code API. These belong in services. See [Editor Support](DESIGN.md#editor-support) for the reasoning.
+
 ## `services/` — Services
 
 **Services** are classes that implement the singleton pattern through their static instance. All services provide a `start` function, declare a private constructor, and contain no functions returning an instance of that class. After `start` is called, a feature is added to the editor environment for as long as the extension is active. Services have no public properties.
@@ -245,30 +249,3 @@ This directory may contain domain-specific utilities to be used by any of the th
 ## `utils/` — Domain-Agnostic Utilities
 
 Contains many small, domain-agnostic utilities.
-
-## Editor Support
-
-This extension only targets VS Code, and the core engine is free to use types from its API. We have considered making the engine editor-agnostic, but have decided against it for now:
-
-- **Existing reach:** Editors built on VS Code (e.g. Cursor, Windsurf, VSCodium) share most of its extension API, so they should largely be supported already.
-- **Limits of other editors:** Completions and smart deletion must intercept keystrokes and edit the document. Not every editor permits this. For example, [Zed extensions](https://zed.dev/docs/extensions/developing-extensions) are written in Rust, and their [API](https://docs.rs/zed_extension_api/latest/zed_extension_api/trait.Extension.html) provides neither as of December 2026. An editor-agnostic engine would not change that.
-- **Premature abstraction:** With only one editor to support, any common interface would simply mirror the VS Code API. What should be shared only becomes clear once there is a second editor to compare against.
-
-### Considerations for a Fork
-
-The engine depends on VS Code less than its imports suggest. Most of the work in supporting another editor would be in rewriting the services, which is necessary regardless of how the engine is written.
-
-| Layer                                                | Dependency on VS Code                                                |
-| :--------------------------------------------------- | :------------------------------------------------------------------- |
-| Tokens, scopes, and target extraction                | Logging only                                                         |
-| `Tape`, `DocumentInfo`, and completions              | Mostly simple types, such as `Position`, `Range`, and `TextDocument` |
-| `services/` (except language info and interval tree) | Commands, events, edits, and UI                                      |
-
-Should an editor-agnostic fork ever be made, consider the following:
-
-- Confirm that the editor can intercept keystrokes and edit the document before anything else. Without both, only the static analysis is of use.
-- Start with the tokenizer and scope registry. Both already run in plain Node.js when the `vscode` module is replaced by a stub that provides the logger.
-- Replace the simple types with equivalents owned by the engine, and convert to those of the editor within services.
-- Hover text is created as `MarkdownString` by completion registries, and `schema/completions.ts` displays a warning through `window`. Both should be moved behind services.
-
-To keep this option open, the tokenizer, scope registry, and language targets should not use commands, events, edits, or UI from the VS Code API. These belong in services.

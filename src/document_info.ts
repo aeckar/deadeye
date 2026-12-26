@@ -97,18 +97,20 @@ class DocumentInfo<ScopeKind extends string> {
                 minEditStart = change.rangeOffset
             }
         }
-        let resumeIdx = 0
-        let resumeOffset = 0
         const tokens = this._tokens! // stale
+        let resumeIdx = tokens.length // only new tokens follow, unless one is affected below
+        // linear search is fast enough here, since tokenization costs far more
         for (let idx = 0; idx < tokens.length; ++idx) {
-            if (tokens[idx].end >= minEditStart) {
+            // an unknown token may be an unclosed literal, which the edit might close
+            if (tokens[idx].isUnknown || tokens[idx].end >= minEditStart) {
                 resumeIdx = idx
-                if (idx > 0) {
-                    resumeOffset = tokens[idx - 1].end
-                }
                 break
             }
         }
+        while (resumeIdx > 0 && tokens[resumeIdx - 1].end === tokens[resumeIdx]?.begin) {
+            resumeIdx -= 1 // may be the prefix of a literal, such as `br#` in `br#"a"#`
+        }
+        const resumeOffset = tokens[resumeIdx - 1]?.end ?? 0
         tokens.length = resumeIdx
         const lang = this.langInfo.language
         const start = performance.now()

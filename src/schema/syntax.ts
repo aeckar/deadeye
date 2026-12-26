@@ -95,6 +95,9 @@ export class Token extends Span {
         return `${this.kind}${super.toString()}`
     }
 
+    /** Bracket hashes by token kind, cached to reduce overhead during tokenization. */
+    private static readonly bracketHashes = new Map<TokenKind, number>()
+
     static readonly UNKNOWN_KIND: TokenKind = 'UNKNOWN' as TokenKind
     static readonly UNKNOWN_TAG = -1 as Tag
 
@@ -151,13 +154,16 @@ export class Token extends Span {
     }
 
     static newInstance(begin: number, length: number, tag: Tag, kind: TokenKind) {
-        let bracketHash: number
-        if (kind.startsWith('OPEN_')) {
-            bracketHash = hashCode(kind.slice('OPEN_'.length)) << 1
-        } else if (kind.startsWith('CLOSE_')) {
-            bracketHash = ~(hashCode(kind.slice('CLOSE_'.length)) << 1)
-        } else {
-            bracketHash = 0
+        let bracketHash = this.bracketHashes.get(kind)
+        if (bracketHash === undefined) {
+            if (kind.startsWith('OPEN_')) {
+                bracketHash = hashCode(kind.slice('OPEN_'.length)) << 1
+            } else if (kind.startsWith('CLOSE_')) {
+                bracketHash = ~(hashCode(kind.slice('CLOSE_'.length)) << 1)
+            } else {
+                bracketHash = 0
+            }
+            this.bracketHashes.set(kind, bracketHash)
         }
         return new this(begin, begin + length, tag, kind, bracketHash)
     }
@@ -299,6 +305,10 @@ export class Syntax {
     private readonly tagsForKinds: Map<TokenKind, Tag>
     private readonly kindsForTags: Map<Tag, TokenKind>
 
+    // only the entries that can match are tested, since most tokens match none of them
+    private readonly keywordsByStart: Map<string, [TokenKind, Tagged<string>][]>
+    private readonly stringsByStart: Map<string, [TokenKind, Tagged<string>][]>
+
     private constructor(
         /**
          * Tokens matching an exact keywordose token names.
@@ -354,6 +364,8 @@ export class Syntax {
             ...[...this.tagsForKinds].map(([kind, tag]) => [tag, kind] as const),
             [Token.UNKNOWN_TAG, Token.UNKNOWN_KIND],
         ])
+        this.keywordsByStart = groupByStart(keywords)
+        this.stringsByStart = groupByStart(strings)
     }
 
     tagForKind(kind: UnknownTokenKind): Tag | undefined {
@@ -495,9 +507,10 @@ export class Syntax {
         this.skip(tape)
         while (!tape.isExhausted()) {
             const start = tape.pos
+            const ch = tape.raw[start]
 
             // 1. Test Keywords
-            for (const [kind, kword] of this.keywords) {
+            for (const [kind, kword] of this.keywordsByStart.get(ch) ?? []) {
                 const { tag, value } = kword
                 if (tape.isAtIdentifier(value)) {
                     // Execute check for letter on both ends,
@@ -513,7 +526,7 @@ export class Syntax {
             }
 
             // 2. Test Strings
-            for (const [kind, text] of this.strings.entries()) {
+            for (const [kind, text] of this.stringsByStart.get(ch) ?? []) {
                 const { tag, value } = text
                 if (tape.isAt(value)) {
                     buf.push(Token.newInstance(tape.pos, value.length, tag, kind))
@@ -587,6 +600,23 @@ export class Syntax {
             tape.pos = pattern.lastIndex // advance cursor
         }
     }
+}
+
+/** Groups the entries by the first character of their text, preserving their order. */
+function groupByStart(
+    pool: ReadonlyMap<TokenKind, Tagged<string>>,
+): Map<string, [TokenKind, Tagged<string>][]> {
+    const groups = new Map<string, [TokenKind, Tagged<string>][]>()
+    for (const entry of pool) {
+        const start = entry[1].value[0]
+        const group = groups.get(start)
+        if (group) {
+            group.push(entry)
+        } else {
+            groups.set(start, [entry])
+        }
+    }
+    return groups
 }
 
 /**

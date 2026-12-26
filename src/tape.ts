@@ -573,6 +573,9 @@ export default class Tape {
         if (idx === -1) {
             return false
         }
+        if (!this.raw.startsWith(query, idx)) {
+            return false // checked first, since most queries do not match
+        }
         if (isLetter(this.raw[idx])) {
             // check boundary before match
             const prevIdx = idx - 1
@@ -587,7 +590,7 @@ export default class Tape {
                 return false
             }
         }
-        return this.raw.startsWith(query, idx)
+        return true
     }
 
     /** Returns true if the character at the given position has clearance on its left side. */

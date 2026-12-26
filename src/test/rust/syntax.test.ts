@@ -10,15 +10,40 @@
  * - Line and block comments
  * - `MACRO_RULES` (`macro_rules!`) is a single string token, not keyword + punctuation
  * - Unrecognised input produces `UNKNOWN` tokens and recovery skips to next line
+ * - Tokens are the same after an edit as when read from scratch
  */
 
+import DocumentInfo from '@/document_info'
+import rustCompletions from '@/lang/rust/completions'
+import rustScopes from '@/lang/rust/scopes'
 import rustLanguage from '@/lang/rust/syntax'
+import LanguageInfo from '@/language_info'
 import { Token } from '@/schema/syntax'
 import * as assert from 'assert'
+import { TextDocument, TextDocumentContentChangeEvent } from 'vscode'
 
 /** Collect all tokens from the stream into a plain array of kind strings. */
 function extractKinds(tokens: readonly Token[]): string[] {
     return tokens.map(e => e.kind)
+}
+
+/** Returns the tokens after typing each key at `|`, along with how many were kept throughout. */
+function typeKeys(marked: string, keys: string): { tokens: readonly Token[]; kept: number } {
+    const [before, after] = marked.split('|')
+    let content = before + after
+    const document = { version: 1, getText: () => content } as unknown as TextDocument
+    const docInfo = DocumentInfo.newInstance(
+        document,
+        LanguageInfo.newInstance(rustCompletions, rustLanguage, rustScopes),
+    )
+    const old = [...docInfo.tokens]
+    for (let idx = 0; idx < keys.length; ++idx) {
+        const rangeOffset = before.length + idx
+        content = content.slice(0, rangeOffset) + keys[idx] + content.slice(rangeOffset)
+        docInfo.registerChanges([{ rangeOffset } as TextDocumentContentChangeEvent])
+    }
+    const { tokens } = docInfo
+    return { tokens, kept: old.filter((e, idx) => e === tokens[idx]).length }
 }
 
 suite('Rust Tokenizer', () => {
@@ -495,5 +520,32 @@ suite('Rust Tokenizer', () => {
             'THIN_ARROW',
             'ID', // -> bool
         ])
+    })
+
+    // =============================================================================================
+    // Edits
+    // =============================================================================================
+
+    test('tokens are the same after an edit as when read from scratch', () => {
+        for (const [marked, keys] of [
+            ['|fn f() {}', 'pub '],
+            ['fn f() { a =| b }', '>'],
+            ['fn f() {}\n\n|', 'fn g'],
+            ['let s = "abc\n  def|;\n  g();', '"'],
+            ['let s = "abc\n  |', 'def";'],
+            ['let s = b"abc\n  def|;', '"'],
+            ['let s = br#"abc\n  def|;', '"#'],
+            ['let s = "a|; let t = "b";', '"'],
+            ['/* a\n b |\n c', '*/'],
+        ]) {
+            const src = marked.replace('|', keys)
+            const { tokens } = typeKeys(marked, keys)
+            assert.deepStrictEqual(tokens, rustLanguage.tokenize(src), src)
+        }
+    })
+
+    test('tokens before an edit are kept', () => {
+        assert.strictEqual(typeKeys('fn f() {}\n\n|', 'x').kept, 6)
+        assert.strictEqual(typeKeys('fn f() { a(); | }', 'x').kept, 9)
     })
 })
