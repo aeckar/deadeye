@@ -89,6 +89,21 @@ suite('Rust Tokenizer', () => {
         assert.deepStrictEqual(kinds, ['SHL_ASSIGN'])
     })
 
+    test('>> is a single SHR token, even in generics', () => {
+        const kinds = extractKinds(rustLanguage.tokenize('A<B<C>>'))
+        assert.deepStrictEqual(kinds, ['ID', 'OPEN_ANGLE', 'ID', 'OPEN_ANGLE', 'ID', 'SHR'])
+    })
+
+    test('::< is a single TURBOFISH token', () => {
+        const kinds = extractKinds(rustLanguage.tokenize('a::<b'))
+        assert.deepStrictEqual(kinds, ['ID', 'TURBOFISH', 'ID'])
+    })
+
+    test(':: directly after another symbol is still a single PATH_SEP', () => {
+        const kinds = extractKinds(rustLanguage.tokenize('a>::b'))
+        assert.deepStrictEqual(kinds, ['ID', 'CLOSE_ANGLE', 'PATH_SEP', 'ID'])
+    })
+
     // =============================================================================================
     // Keyword Whole-Word Matching
     // =============================================================================================
@@ -403,6 +418,110 @@ suite('Rust Scope Stream', () => {
         assert.ok(!inside.find(s => s.kind === 'fn'), 'fn scope should not cover impl opener')
     })
 
+    /** Returns the source text covered by every scope of the given kind, in order. */
+    async function slices(src: string, kind: string) {
+        const tree = await parse(src)
+        return (tree.values as Scope<string>[])
+            .filter(s => s.kind === kind)
+            .sort((a, b) => a.begin - b.begin)
+            .map(s => src.slice(s.begin, s.end))
+    }
+
+    test('close curly only closes the innermost curly scope', async () => {
+        const src = 'impl A { fn f(&self) { match x { B => c(), } d(); } fn g() {} }'
+        assert.deepStrictEqual(await slices(src, 'match'), [' B => c(), '])
+        assert.deepStrictEqual(await slices(src, 'fn'), [' match x { B => c(), } d(); ', ''])
+        assert.deepStrictEqual(await slices(src, 'impl'), [
+            ' fn f(&self) { match x { B => c(), } d(); } fn g() {} ',
+        ])
+    })
+
+    test('close curly closes its scope past an unfinished match arm', async () => {
+        const src = 'fn f() { match x { B => c } d(); }'
+        assert.deepStrictEqual(await slices(src, 'match'), [' B => c '])
+        assert.deepStrictEqual(await slices(src, 'fn'), [' match x { B => c } d(); '])
+    })
+
+    test('close curly ends both a type annotation and its struct', async () => {
+        const src = 'struct A { x: u32 } struct B { y: u8 }'
+        assert.deepStrictEqual(await slices(src, 'typeAnno'), [' u32 ', ' u8 '])
+        assert.deepStrictEqual(await slices(src, 'struct'), [' x: u32 ', ' y: u8 '])
+    })
+
+    test('close curly of an enum struct variant does not close the enum', async () => {
+        const src = 'enum E { A { x: u32 }, B }'
+        assert.deepStrictEqual(await slices(src, 'enumEntryStruct'), [' x: u32 '])
+        assert.deepStrictEqual(await slices(src, 'enum'), [' A { x: u32 }, B '])
+    })
+
+    test('nested struct literals close one at a time', async () => {
+        const src = 'fn f() { let a = A { b: B { c: 1 }, d: 2 }; e(); }'
+        assert.deepStrictEqual(await slices(src, 'structLiteral'), [
+            ' b: B { c: 1 }, d: 2 ',
+            ' c: 1 ',
+        ])
+        assert.deepStrictEqual(await slices(src, 'assignment'), [' A { b: B { c: 1 }, d: 2 }'])
+    })
+
+    // ========================================================================
+    // Generics and tokens split into angle brackets
+    // ========================================================================
+
+    test('>> closes two nested generics', async () => {
+        const src = 'fn f(a: Vec<Vec<u8>>) { b(); } fn g() { }'
+        assert.deepStrictEqual(await slices(src, 'typeArgs'), ['Vec<u8>', 'u8'])
+        assert.deepStrictEqual(await slices(src, 'typeAnno'), [' Vec<Vec<u8>>'])
+        assert.deepStrictEqual(await slices(src, 'fnParams'), ['a: Vec<Vec<u8>>', ''])
+        assert.deepStrictEqual(await slices(src, 'fn'), [' b(); ', ' '])
+    })
+
+    test('>>> closes three nested generics', async () => {
+        const src = 'fn f(a: A<B<C<u8>>>) { }'
+        assert.deepStrictEqual(await slices(src, 'typeArgs'), ['B<C<u8>>', 'C<u8>', 'u8'])
+        assert.deepStrictEqual(await slices(src, 'fn'), [' '])
+    })
+
+    test('>>= closes two nested generics, then begins an assignment', async () => {
+        const src = 'let x: A<B<u8>>= y;'
+        assert.deepStrictEqual(await slices(src, 'typeArgs'), ['B<u8>', 'u8'])
+        assert.deepStrictEqual(await slices(src, 'assignment'), [' y'])
+    })
+
+    test('>= closes generics, then begins an assignment', async () => {
+        const src = 'let x: Vec<u8>= y;'
+        assert.deepStrictEqual(await slices(src, 'typeArgs'), ['u8'])
+        assert.deepStrictEqual(await slices(src, 'assignment'), [' y'])
+    })
+
+    test('<< opens two nested generics', async () => {
+        const src = 'fn f(a: Vec<<T as X>::Y>) { }'
+        assert.deepStrictEqual(await slices(src, 'typeArgs'), ['<T as X>::Y', 'T as X'])
+        assert.deepStrictEqual(await slices(src, 'fnParams'), ['a: Vec<<T as X>::Y>'])
+        assert.deepStrictEqual(await slices(src, 'fn'), [' '])
+    })
+
+    test('generics nested in a turbofish are closed', async () => {
+        const src = 'fn f() { a.collect::<Vec<Vec<u8>>>(); } fn g() { }'
+        assert.deepStrictEqual(await slices(src, 'fnTypeArgs'), ['Vec<Vec<u8>>'])
+        assert.deepStrictEqual(await slices(src, 'typeArgs'), ['Vec<u8>', 'u8'])
+        assert.deepStrictEqual(await slices(src, 'fn'), [' a.collect::<Vec<Vec<u8>>>(); ', ' '])
+    })
+
+    test('shift operators do not open or close generics', async () => {
+        const src = 'fn f() { a >> b; 1 << 2; c >>= 3; d >= 4; } fn g() { }'
+        assert.deepStrictEqual(await slices(src, 'typeArgs'), [])
+        assert.deepStrictEqual(await slices(src, 'fn'), [' a >> b; 1 << 2; c >>= 3; d >= 4; ', ' '])
+    })
+
+    test('comparisons do not open generics', async () => {
+        const src = 'fn f() { if a < b { } let x: bool = a < b; } fn g() { }'
+        assert.deepStrictEqual(await slices(src, 'typeArgs'), [])
+        assert.deepStrictEqual(await slices(src, 'fn'), [
+            ' if a < b { } let x: bool = a < b; ',
+            ' ',
+        ])
+    })
+
     // ========================================================================
     // Flattened scopes (extern, async, const)
     // ========================================================================
@@ -491,27 +610,27 @@ suite('Rust Scope Stream', () => {
     })
 
     // ========================================================================
-    // Unclosed scope produces no entry in the tree
+    // Unclosed scopes extend to the last token (code is often incomplete while typing)
     // ========================================================================
 
-    test('unclosed fn scope (missing close curly) produces no fn scope entry', async () => {
-        const src = 'fn foo() {' // no closing `}`
+    test('unclosed fn scope (missing close curly) extends to the last token', async () => {
+        const src = 'fn foo() { let x = 1;' // no closing `}`
         const tree = await parse(src)
         const allScopes = tree.values as Scope<string>[]
-        assert.ok(
-            !allScopes.find(s => s.kind === 'fn'),
-            'incomplete fn scope should not appear in tree',
-        )
+        const scope = allScopes.find(s => s.kind === 'fn')
+        assert.ok(scope, 'incomplete fn scope should appear in tree')
+        assert.strictEqual(scope.begin, src.indexOf('{') + 1)
+        assert.strictEqual(scope.end, src.length)
     })
 
-    test('unclosed struct scope produces no struct entry', async () => {
-        const src = 'struct Foo {'
+    test('unclosed struct scope (missing close curly) extends to the last token', async () => {
+        const src = 'struct Foo { x: u32,' // no closing `}`
         const tree = await parse(src)
         const allScopes = tree.values as Scope<string>[]
-        assert.ok(
-            !allScopes.find(s => s.kind === 'struct'),
-            'incomplete struct scope should not be in tree',
-        )
+        const scope = allScopes.find(s => s.kind === 'struct')
+        assert.ok(scope, 'incomplete struct scope should appear in tree')
+        assert.strictEqual(scope.begin, src.indexOf('{') + 1)
+        assert.strictEqual(scope.end, src.length)
     })
 
     // ========================================================================

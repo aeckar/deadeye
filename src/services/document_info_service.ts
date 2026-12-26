@@ -20,10 +20,12 @@ class DocumentInfoService {
             // Listen for text buffer edits
             workspace.onDidChangeTextDocument(event => {
                 const document = event.document
-                if (event.contentChanges.length === 0 || document.uri.scheme !== 'file') {
+                const { scheme } = document.uri
+                const changes = event.contentChanges
+                if (changes.length === 0 || (scheme !== 'file' && scheme !== 'untitled')) {
                     return
                 }
-                this.get(document)?.registerChanges(event.contentChanges)
+                this.get(document)?.registerChanges(changes)
             }),
 
             // Clear cache when a file is closed to free up memory

@@ -51,7 +51,7 @@ export const { openClosureParams, closeClosureParams } = (() => {
                 // reset for each fresh tokenize() pass
                 depth = 0
             }
-            if (depth > 0 || !isBarePipe(tape) || !expectsExpr(tape)) {
+            if (depth > 0 || !isBarePipe(tape) || expectsExpr(tape)) {
                 return ''
             }
             depth += 1
@@ -103,6 +103,16 @@ export const rustLanguage = Syntax.newInstance({
         IdRule.resolve('C_LIKE').partPool + '#', // `#` for raw identifiers
     ],
     $ignore: /\s*/y,
+
+    // Generics: `Vec<Vec<u8>>`, `Vec<<T as X>::Y>`, `let x: Vec<u8>= y`
+    // Shifts inside const generics (`Foo<{ 1 << 2 }>`) are misread as open brackets.
+    $split: {
+        SHL: ['OPEN_ANGLE', 'OPEN_ANGLE'],
+        SHR: ['CLOSE_ANGLE', 'CLOSE_ANGLE'],
+        SHR_ASSIGN: ['CLOSE_ANGLE', 'CLOSE_ANGLE', 'EQUALS'],
+        GE: ['CLOSE_ANGLE', 'EQUALS'],
+    },
+
     keywords: [
         'as',
         'async',
@@ -161,6 +171,7 @@ export const rustLanguage = Syntax.newInstance({
         MACRO_RULES: 'macro_rules!',
         FAT_ARROW: '=>',
         THIN_ARROW: '->',
+        TURBOFISH: '::<',
         PATH_SEP: '::',
         QMARK: '?',
         RANGE_INCL: '..=',

@@ -1,5 +1,5 @@
 import tsLanguage from '@/lang/ts/syntax'
-import { at, before, excludeOpen, open, parent, ScopeRegistry } from '@/schema/scopes'
+import { anyAt, anyBefore, anyParent, at, noneOpen, open, ScopeRegistry } from '@/schema/scopes'
 import { CURLIES } from '@/utils/constants'
 
 /**
@@ -12,7 +12,7 @@ const tsScopes = ScopeRegistry.newInstance(() => tsLanguage, {
         boundaries: ['SEMICOLON'],
     },
     namespace: {
-        require: [at('KW_NAMESPACE', 'KW_MODULE')],
+        require: [anyAt('KW_NAMESPACE', 'KW_MODULE')],
         boundaries: [CURLIES],
     },
     interface: {
@@ -24,11 +24,11 @@ const tsScopes = ScopeRegistry.newInstance(() => tsLanguage, {
         boundaries: [CURLIES],
     },
     function: {
-        require: [at('KW_FUNCTION', 'KW_GET', 'KW_SET', 'KW_CONSTRUCTOR')],
+        require: [anyAt('KW_FUNCTION', 'KW_GET', 'KW_SET', 'KW_CONSTRUCTOR')],
         boundaries: [CURLIES],
     },
     binding: {
-        require: [at('KW_VAR', 'KW_LET', 'KW_CONST')],
+        require: [anyAt('KW_VAR', 'KW_LET', 'KW_CONST')],
         boundaries: ['SEMICOLON'],
     },
     assignment: {
@@ -50,28 +50,28 @@ const tsScopes = ScopeRegistry.newInstance(() => tsLanguage, {
         require: [at('COLON')],
         boundaries: ['CLOSE_PAREN', 'CLOSE_CURLY', 'CLOSE_ANGLE', 'COMMA', 'EQUALS', 'SEMICOLON'],
     },
-    objectType: {},
+    // objectType: {},
     objectLiteral: {
         require: [
             at('OPEN_CURLY'),
-            excludeOpen('type'),
-            parent('assignment', 'function', 'method', '*'),
+            noneOpen('type'),
+            anyParent('assignment', 'function', 'method', '*'),
         ],
         boundaries: ['CLOSE_CURLY'],
     },
     field: {
         require: [
             at('ID'),
-            before('COLON', 'SEMICOLON', 'EQUALS'),
-            parent('class', 'interface', 'objectLiteral'),
+            anyBefore('COLON', 'SEMICOLON', 'EQUALS'),
+            anyParent('class', 'interface', 'objectLiteral'),
         ],
         boundaries: ['SEMICOLON'],
     },
     method: {
         require: [
             at('ID'),
-            before('OPEN_ANGLE', 'OPEN_PAREN'),
-            parent('class', 'interface', 'objectLiteral'),
+            anyBefore('OPEN_ANGLE', 'OPEN_PAREN'),
+            anyParent('class', 'interface', 'objectLiteral'),
         ],
         boundaries: [CURLIES],
     },
@@ -81,7 +81,7 @@ const tsScopes = ScopeRegistry.newInstance(() => tsLanguage, {
         flatten: ['function'],
     },
     loop: {
-        require: [at('KW_FOR', 'KW_DO')],
+        require: [anyAt('KW_FOR', 'KW_DO')],
         boundaries: [CURLIES],
         terminators: ['SEMICOLON'],
     },
@@ -98,7 +98,7 @@ const tsScopes = ScopeRegistry.newInstance(() => tsLanguage, {
         boundaries: [CURLIES],
     },
     catch: {
-        require: [at('KW_CATCH', 'KW_FINALLY')],
+        require: [anyAt('KW_CATCH', 'KW_FINALLY')],
         boundaries: [CURLIES],
     },
 })

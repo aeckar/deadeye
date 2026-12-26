@@ -87,6 +87,9 @@ class DocumentInfo<ScopeKind extends string> {
         this._text = undefined
         this._scopes = undefined
         this._version = this.document.version
+        if (!this._tokens) {
+            return // nothing cached yet, so the next read tokenizes from scratch
+        }
         const text = this.text // rehydrated
         let minEditStart = text.length
         for (const change of changes) {

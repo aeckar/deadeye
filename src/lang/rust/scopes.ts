@@ -1,9 +1,14 @@
 import rustLanguage from '@/lang/rust/syntax'
 import {
+    anyAt,
+    anyOpen,
+    anyParent,
+    anyPrimed,
     at,
     before,
-    excludeOpen,
-    excludePrimed,
+    noneOpen,
+    noneParent,
+    nonePrimed,
     open,
     parent,
     primed,
@@ -18,7 +23,7 @@ import { ANGLES, CURLIES } from '@/utils/constants'
 export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
     // Item Declarations
     struct: {
-        require: [at('STRUCT', 'UNION')],
+        require: [anyAt('STRUCT', 'UNION')],
         boundaries: [CURLIES],
     },
     enum: {
@@ -47,20 +52,28 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
 
     // Generics & Type Annotations
     typeParams: {
-        require: [at('PATH_SEP'), primed('struct', 'impl', 'trait', 'type', 'enum')],
+        require: [at('PATH_SEP'), anyPrimed('struct', 'impl', 'trait', 'type', 'enum')],
         boundaries: [ANGLES],
         once: true,
     },
     fnTypeParams: {
-        require: [at('OPEN_ANGLE'), primed('fn'), excludePrimed('fnParams')],
+        require: [at('OPEN_ANGLE'), primed('fn'), noneOpen('fnParams')],
         boundaries: ['CLOSE_ANGLE'],
     },
     typeArgs: {
-        require: [at('OPEN_ANGLE'), open('typeAnno', 'fn')],
+        require: [at('OPEN_ANGLE'), anyParent('typeAnno', 'typeArgs', 'fnTypeArgs')],
+        boundaries: ['CLOSE_ANGLE'],
+    },
+    fnTypeArgs: {
+        require: [at('TURBOFISH'), open('fn')],
         boundaries: ['CLOSE_ANGLE'],
     },
     typeAnno: {
-        require: [at('COLON'), open('binding', 'fnParams', 'struct', 'enumEntryStruct')],
+        require: [
+            at('COLON'),
+            anyOpen('binding', 'fnParams', 'struct', 'enumEntryStruct'),
+            noneParent('structLiteral'), // matched by `structAssignment`
+        ],
         boundaries: ['CLOSE_PAREN', 'CLOSE_CURLY', 'CLOSE_ANGLE', 'COMMA', 'EQUALS', 'SEMICOLON'],
     },
 
@@ -102,7 +115,7 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         boundaries: ['SEMICOLON'],
     },
     binding: {
-        require: [at('LET', 'STATIC')],
+        require: [anyAt('LET', 'STATIC')],
         boundaries: ['SEMICOLON', 'OPEN_CURLY' /* ignores `structLiteral` patterns */],
     },
     assignment: {
@@ -119,9 +132,9 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         require: [
             at('ID'),
             before('OPEN_CURLY'),
-            open('assignment', 'fn'),
-            excludePrimed('conditional', 'loop', 'match'),
-            excludeOpen('returnType'),
+            anyOpen('assignment', 'fn'),
+            nonePrimed('conditional', 'loop', 'match'),
+            noneOpen('returnType'),
         ],
         boundaries: [CURLIES],
     },
@@ -141,7 +154,7 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         flatten: ['conditional'],
     },
     loop: {
-        require: [at('LOOP', 'FOR', 'WHILE')],
+        require: [anyAt('LOOP', 'FOR', 'WHILE')],
         boundaries: [CURLIES],
     },
     match: {

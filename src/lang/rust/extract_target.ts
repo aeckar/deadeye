@@ -50,6 +50,7 @@ export function extractTarget(docText: string, tokens: readonly Token[], begin: 
             // past the end of the target
             break
         }
+        idx += 1
     }
     return docText.slice(tokens[begin].begin, tokens[idx].begin)
 }
@@ -74,6 +75,7 @@ export function extractRustTargetReversed(
             // past the start of the target
             break
         }
+        idx -= 1
     }
     return docText.slice(tokens[idx].end, tokens[begin].end)
 }

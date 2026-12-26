@@ -66,6 +66,12 @@ const processDocument = (text: string): Tokens => { ... };
 - **Flat Naming:** Keep names flat and unnested where possible to reduce code duplication and simplify imports across the codebase.
 - Indexes should use the `idx` naming convention
 - Tokens should use `tok`
+- Private members should not start with `_`, unless there is a public member with the same name
+
+```ts
+private _pos = 0 // Exposed by `get pos()`
+private parts: readonly Token[] // No public counterpart
+```
 
 ### Booleans vs. Indices
 

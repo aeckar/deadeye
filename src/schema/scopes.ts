@@ -21,18 +21,32 @@ export type ScopePredicate = (
     info: ScopeInfo<UnknownScopeKind>,
 ) => boolean
 
+/** Satisfied when the given token is the current one being pointed to. */
+export function at(kind: UnknownTokenKind): ScopePredicate {
+    return anyAt(kind)
+}
+
 /** Satisfied when any of the given tokens are the current one being pointed to. */
-export function at(...pool: readonly UnknownTokenKind[]): ScopePredicate {
-    return (tokens, pos) => {
-        return pool.includes(tokens[pos].kind)
+export function anyAt(...pool: readonly UnknownTokenKind[]): ScopePredicate {
+    return (_, __, stream) => {
+        const cur = stream.cur()
+        return cur !== undefined && pool.includes(cur.kind)
     }
+}
+
+/**
+ * Satisfied when the given token
+ * is the next non-trivial token (not ending in '_COMMENT').
+ */
+export function before(kind: UnknownTokenKind): ScopePredicate {
+    return anyBefore(kind)
 }
 
 /**
  * Satisfied when any of the given tokens
  * is the next non-trivial token (not ending in '_COMMENT').
  */
-export function before(...pool: readonly UnknownTokenKind[]): ScopePredicate {
+export function anyBefore(...pool: readonly UnknownTokenKind[]): ScopePredicate {
     return (tokens, pos) => {
         let idx = pos + 1
         while (idx < tokens.length) {
@@ -43,12 +57,17 @@ export function before(...pool: readonly UnknownTokenKind[]): ScopePredicate {
             }
             break
         }
-        return pool.includes(tokens[idx].kind)
+        return idx < tokens.length && pool.includes(tokens[idx].kind)
     }
 }
 
+/** Satisfied when the given scope is primed. */
+export function primed(kind: UnknownScopeKind): ScopePredicate {
+    return anyPrimed(kind)
+}
+
 /** Satisfied when any one of the given scopes is primed. */
-export function primed(...pool: readonly UnknownScopeKind[]): ScopePredicate {
+export function anyPrimed(...pool: readonly UnknownScopeKind[]): ScopePredicate {
     return (_, __, stream, info) => {
         const target = stream.unclosed.find(u => !u.isOpen && pool.some(p => p === u.query.kind))
         const result =
@@ -60,16 +79,21 @@ export function primed(...pool: readonly UnknownScopeKind[]): ScopePredicate {
     }
 }
 
-/** Satisfied when all of the given scopes are not primed. */
-export function excludePrimed(...scopes: readonly UnknownScopeKind[]): ScopePredicate {
+/** Satisfied when none of the given scopes are primed. */
+export function nonePrimed(...scopes: readonly UnknownScopeKind[]): ScopePredicate {
     return (_, __, stream) => {
         const target = stream.unclosed.find(u => !u.isOpen && scopes.some(p => p === u.query.kind))
         return target === undefined
     }
 }
 
+/** Satisfied when the given scope is open. */
+export function open(kind: UnknownScopeKind): ScopePredicate {
+    return anyOpen(kind)
+}
+
 /** Satisfied when any one of the given scopes is open. */
-export function open(...pool: readonly UnknownScopeKind[]): ScopePredicate {
+export function anyOpen(...pool: readonly UnknownScopeKind[]): ScopePredicate {
     return (_, __, stream, info) => {
         const target = stream.unclosed.find(u => u.isOpen && pool.some(p => p === u.query.kind))
         const result =
@@ -81,8 +105,8 @@ export function open(...pool: readonly UnknownScopeKind[]): ScopePredicate {
     }
 }
 
-/** Satisfied when all of the given scopes are not open. */
-export function excludeOpen(...scopes: readonly UnknownScopeKind[]): ScopePredicate {
+/** Satisfied when none of the given scopes are open. */
+export function noneOpen(...scopes: readonly UnknownScopeKind[]): ScopePredicate {
     return (_, __, stream) => {
         const target = stream.unclosed.find(u => u.isOpen && scopes.some(p => p === u.query.kind))
         return target === undefined
@@ -90,11 +114,20 @@ export function excludeOpen(...scopes: readonly UnknownScopeKind[]): ScopePredic
 }
 
 /**
+ * Satisfied when the given scope is the most previous unclosed scope.
+ *
+ * A scope of `'*'` signifies top-level.
+ */
+export function parent(kind: UnknownScopeKind): ScopePredicate {
+    return anyParent(kind)
+}
+
+/**
  * Satisfied when any of the given scopes is the most previous unclosed scope.
  *
  * A scope of `'*'` signifies top-level.
  */
-export function parent(...pool: readonly UnknownScopeKind[]): ScopePredicate {
+export function anyParent(...pool: readonly UnknownScopeKind[]): ScopePredicate {
     return (_, __, stream, info) => {
         const top = stream.unclosed.at(-1)
         if (!top) {
@@ -108,7 +141,7 @@ export function parent(...pool: readonly UnknownScopeKind[]): ScopePredicate {
 }
 
 /** Satisfied when none of the given scopes are the most previous unclosed scope. */
-export function excludeParent(...scopes: readonly UnknownScopeKind[]): ScopePredicate {
+export function noneParent(...scopes: readonly UnknownScopeKind[]): ScopePredicate {
     return (_, __, stream) => {
         const top = stream.unclosed.at(-1)
         return top !== undefined && !scopes.some(e => e === top.query.kind)
@@ -152,7 +185,7 @@ export class Boundaries {
                     log.error(`Language does not contain token '${entry}'`)
                     throw e
                 }
-                boundaryMarkers.push(new Boundaries(tag, tag))
+                boundaryMarkers.push(new Boundaries(undefined, tag)) // open by default
             } else {
                 const [open, close] = entry
                 boundaryMarkers.push(
@@ -327,7 +360,7 @@ export class ScopeRegistry<ScopeKind extends string> {
      * checked for a match to a scope marker.
      */
     extractScopes(tokens: readonly Token[]): IntervalTree<Scope<ScopeKind>> {
-        const stream = ScopeStream.newInstance<ScopeKind>(tokens)
+        const stream = ScopeStream.newInstance<ScopeKind>(tokens, this.langCallback())
         while (!stream.isExhausted()) {
             for (const query of this.entries) {
                 if (stream.parse(query)) break
@@ -389,6 +422,11 @@ export class UnclosedScope<ScopeKind extends string> {
         return this._deactivated
     }
 
+    /** Returns `true` if this scope is open and the given token is the only one that can close it. */
+    isOnlyClosedBy(tag: Tag): boolean {
+        return this.isOpen && (this.expectedClose?.every(e => e === tag) ?? false)
+    }
+
     toString(): string {
         return `${this.query.kind}(${this.isOpen ? '🟢' : '🔴'})`
     }
@@ -431,23 +469,39 @@ export class UnclosedScope<ScopeKind extends string> {
  * A cursor over a token stream to extract scope information.
  *
  * Unlike a `Tape`, the position always starts at 0 and can only be incremented.
+ *
+ * Tokens may be visited in multiple parts, so that each part can open or close its own scope.
+ * The position does not change between parts.
+ *
+ * @see {@link Syntax.split}
  */
 export class ScopeStream<ScopeKind extends string> {
     readonly closed: IntervalTree<Scope<ScopeKind>>
     private _pos = 0
+
+    /** The parts of the current token, or only the token itself if it is not split. */
+    private parts: readonly Token[]
+    private partIdx = 0
     private readonly deactivationQueue: UnclosedScope<ScopeKind>[] = []
 
     /** Permitted to be mutable when passed to predicates. */
     readonly unclosed: UnclosedScope<ScopeKind>[]
 
-    private constructor(readonly tokens: readonly Token[]) {
+    private constructor(
+        readonly tokens: readonly Token[],
+        private readonly lang: Syntax,
+    ) {
         this.closed = IntervalTreeService.newInstance<Scope<ScopeKind>>()
         this.unclosed = []
+        this.parts = this.split()
         this.trace('Logging ready (🔴 = unopened, 🟢 = opened)')
     }
 
-    static newInstance<ScopeKind extends string>(tokens: readonly Token[]): ScopeStream<ScopeKind> {
-        return new this<ScopeKind>(tokens)
+    static newInstance<ScopeKind extends string>(
+        tokens: readonly Token[],
+        lang: Syntax,
+    ): ScopeStream<ScopeKind> {
+        return new this<ScopeKind>(tokens, lang)
     }
 
     toString(): string {
@@ -466,14 +520,39 @@ export class ScopeStream<ScopeKind extends string> {
         this.deactivationQueue.push(target)
     }
 
-    /** The token currently being pointed to. */
+    /** The token, or part of a token, currently being pointed to. */
     cur(): Token | undefined {
-        return this.isExhausted() ? this.tokens[this._pos] : undefined
+        return this.parts[this.partIdx]
     }
 
-    /** Advances the current position by 1. */
+    /** Advances to the next part of the current token, or to the next token if there are none. */
     adv() {
+        this.partIdx += 1
+        if (this.partIdx < this.parts.length) {
+            return
+        }
         this._pos += 1
+        this.partIdx = 0
+        this.parts = this.split()
+    }
+
+    /**
+     * Returns the parts of the current token.
+     *
+     * The token is only split if, for every close bracket it contains,
+     * there is a scope at the top of the stack waiting for it.
+     * Otherwise (e.g. `a >> b`), the only part is the token itself.
+     */
+    private split(): readonly Token[] {
+        if (this.isExhausted()) {
+            return []
+        }
+        const tok = this.tokens[this._pos]
+        const parts = this.lang.split(tok)
+        const isSplit = parts
+            ?.filter(e => e.isCloseBracket())
+            .every((e, idx) => this.unclosed.at(-1 - idx)?.isOnlyClosedBy(e.tag))
+        return isSplit ? parts! : [tok]
     }
 
     /** Returns true if the current token is the tail. */
@@ -529,7 +608,7 @@ export class ScopeStream<ScopeKind extends string> {
             this.trace('[$()] Fail (stream is exhausted)', kind)
             return false
         }
-        const cur = this.tokens[this.pos]
+        const cur = this.cur()!
         for (const [idx, pred] of predicates.entries()) {
             if (!pred(this.tokens, this.pos, this, info)) {
                 this.trace('[$()] Fail (predicate $() failed)', kind, idx)
@@ -556,6 +635,10 @@ export class ScopeStream<ScopeKind extends string> {
     finish() {
         if (this._pos - 1 >= this.tokens.length) {
             this.trace('Fail (stream is exhausted)')
+            return
+        }
+        if (this._pos === 0) {
+            this.trace('Skip (no tokens consumed)')
             return
         }
         const end = this.tokens[this._pos - 1].end
@@ -601,14 +684,41 @@ export class ScopeStream<ScopeKind extends string> {
         }
     }
 
-    /** Returns `true` if any element in `unclosed` was modified. */
+    /**
+     * Closes the scope at the given index of `unclosed`, along with any scopes flattened to it.
+     * All incomplete scopes above it are discarded.
+     */
+    private closeAt(idx: number, end: number) {
+        const { unclosed, closed } = this
+        unclosed.length = idx + 1
+        const s = unclosed.pop()!.close(end)
+        closed.insert(s.interval, s)
+        while (unclosed.at(-1)?.query.flatten?.includes(s.kind)) {
+            // cascade changes to adjacent flat scopes
+            const fs = unclosed.pop()!.close(end)
+            closed.insert(fs.interval, fs)
+        }
+    }
+
+    /**
+     * Returns `true` if the token is a close bracket, and the only token that can close this scope.
+     *
+     * Such a token belongs to this scope alone, so it must not close any enclosing scope.
+     * Otherwise (e.g. `typeAnno` before `}`), the token only delimits this scope,
+     * and may still close the one enclosing it.
+     */
+    private isOwnBracket(scope: UnclosedScope<ScopeKind>, tok: Token): boolean {
+        return tok.isCloseBracket() && scope.isOnlyClosedBy(tok.tag)
+    }
+
+    /** Returns `true` if the current token may still open or close another scope. */
     private _collect(): boolean {
         if (this.isExhausted()) {
             this.trace('Fail (stream is exhausted)')
             return false
         }
-        const start = this.tokens[this.pos]
-        const { unclosed, closed } = this
+        const start = this.cur()!
+        const { unclosed } = this
         if (unclosed.length === 0) {
             this.trace('Fail (unclosed = $(unclosed))')
             return false
@@ -620,23 +730,14 @@ export class ScopeStream<ScopeKind extends string> {
         // Top scope was opened by previous call
         if (top.isOpen) {
             if (top.expectedClose?.includes(tag)) {
-                const s = unclosed.pop()!.close(start.begin)
-                closed.insert([s.begin, s.end], s)
-                while (unclosed.at(-1)?.query.flatten) {
-                    // cascade changes to adjacent flat scopes
-                    const fs = unclosed.pop()!.close(start.begin)
-                    closed.insert([fs.begin, fs.end], fs)
-                }
-                return true
+                this.closeAt(unclosed.length - 1, start.begin)
+                return !this.isOwnBracket(top, start)
             }
             return false
         }
 
         // Find topmost scope that can be resolved, then discard all that are above
-        let discardCount = 0
-        let idx = unclosed.length - 1
-        let modified = false
-        while (idx >= 0) {
+        for (let idx = unclosed.length - 1; idx >= 0; --idx) {
             const scope = unclosed[idx]
             for (const boundaries of scope.query.boundariesPool) {
                 // Attempt to open scope by matching to opener
@@ -650,50 +751,21 @@ export class ScopeStream<ScopeKind extends string> {
                         }
                         unclosed[idx].open(start.end, [boundaries.close])
                     }
-                    modified = true
-                    break
+                    return true
                 }
 
                 // Attempt to close scope by matching to any closer
                 // Scope is always-open or always-primed
                 if (tag === boundaries.close && (scope.isOpen || boundaries.open === undefined)) {
-                    const s = unclosed.pop()!.close(start.begin)
-                    closed.insert(s.interval, s)
-                    for (idx -= 1; idx >= 0; --idx) {
-                        if (!unclosed.at(-1)?.query.flatten?.includes(s.kind)) {
-                            break
-                        }
-                        const fs = unclosed.pop()!.close(start.begin)
-                        closed.insert(fs.interval, fs)
-                    }
-                    discardCount = unclosed.length - idx - 1
-                    modified = true
-                    break
+                    this.closeAt(idx, start.begin)
+                    return !this.isOwnBracket(scope, start)
                 }
             }
-            if (!modified && !scope.isOpen) {
-                for (const terminator of scope.query.terminatorPool) {
-                    if (tag === terminator) {
-                        const s = scope.close(start.begin)
-                        closed.insert(s.interval, s)
-                        for (idx -= 1; idx >= 0; --idx) {
-                            if (!unclosed.at(-1)?.query.flatten?.includes(s.kind)) {
-                                break
-                            }
-                            const fs = unclosed.pop()!.close(start.begin)
-                            closed.insert(fs.interval, fs)
-                        }
-                        discardCount = unclosed.length - idx - 1
-                        modified = true
-                        break
-                    }
-                }
+            if (!scope.isOpen && scope.query.terminatorPool.includes(tag)) {
+                this.closeAt(idx, start.begin)
+                return true
             }
-            idx -= 1
         }
-        if (discardCount > 0) {
-            unclosed.length = unclosed.length - discardCount
-        }
-        return modified
+        return false
     }
 }

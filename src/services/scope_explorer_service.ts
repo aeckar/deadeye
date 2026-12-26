@@ -217,6 +217,13 @@ class ScopeExplorerService {
             window.onDidChangeTextEditorSelection(event =>
                 this.treeDataProvider.revealActiveItem(event.textEditor),
             ),
+
+            // Refresh on open new file or once language is inferred
+            workspace.onDidOpenTextDocument(document => {
+                if (document === window.activeTextEditor?.document) {
+                    this.treeDataProvider.refresh()
+                }
+            }),
         )
     }
 }

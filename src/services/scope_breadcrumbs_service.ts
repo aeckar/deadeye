@@ -1,6 +1,6 @@
 import DocumentInfoService from '@/services/document_info_service'
 import { BREADCRUMB_SEP } from '@/utils/constants'
-import { ExtensionContext, StatusBarAlignment, TextEditor, window } from 'vscode'
+import { ExtensionContext, StatusBarAlignment, TextEditor, window, workspace } from 'vscode'
 
 class ScopeBreadcrumbsService {
     private static isActive = false
@@ -26,6 +26,14 @@ class ScopeBreadcrumbsService {
             window.onDidChangeActiveTextEditor(editor => {
                 this.updateBreadcrumbs(editor)
             }),
+
+
+            // Refresh on open new file or once language is inferred
+            workspace.onDidOpenTextDocument(document => {
+                if (document === window.activeTextEditor?.document) {
+                    this.updateBreadcrumbs(window.activeTextEditor)
+                }
+            })
         )
         this.statusBarItem.tooltip = 'Current Scope Hierarchy'
     }

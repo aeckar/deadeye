@@ -108,7 +108,7 @@ export class Token extends Span {
         if (!this.isOpenBracket()) {
             return -1
         }
-        const closeHash = ~this
+        const closeHash = ~this.bracketHash
         let depth = 0
         for (let idx = start; idx < tokens.length; ++idx) {
             const tok = tokens[idx]
@@ -274,7 +274,13 @@ export type LanguageConfig = {
 
     /** @see {@link Syntax.idRule} */
     readonly $idRule?: IdRuleResolvable
+
+    /** @see {@link Syntax.splits} */
+    readonly $split?: SplitConfig
 }
+
+/** Maps token kinds to the kinds of the string tokens they consist of, in order. */
+export type SplitConfig = Readonly<Record<UnknownTokenKind, readonly UnknownTokenKind[]>>
 
 /** Any input to {@link Syntax.resolve}. */
 export type LanguageResolvable = Syntax | Member<typeof LanguagePreset>
@@ -312,6 +318,16 @@ export class Syntax {
          * Defaults to `IdentifierBounds.EXACT`.
          */
         readonly idRule: IdRule,
+
+        /**
+         * Tokens that may also be read as multiple smaller tokens during scope analysis,
+         * such as `>>` when it closes two nested generics.
+         *
+         * This does not affect tokenization.
+         *
+         * @see {@link split}
+         */
+        private readonly splits: SplitConfig,
     ) {
         this.tagsForKinds = new Map<TokenKind, Tag>([
             ...[...keywords].map(([kind, kword]) => [kind, kword.tag] as const),
@@ -346,7 +362,24 @@ export class Syntax {
             select(this.resolvers, k => pattern.test(k)),
             this.ignore,
             this.idRule,
+            this.splits,
         )
+    }
+
+    /** Returns the smaller tokens this token consists of, or `undefined` if it cannot be split. */
+    split(tok: Token): Token[] | undefined {
+        const kinds = this.splits[tok.kind as UnknownTokenKind]
+        if (kinds === undefined) {
+            return undefined
+        }
+        let begin = tok.begin
+        return kinds.map(e => {
+            const kind = e as TokenKind
+            const { tag, value } = this.strings.get(kind)!
+            const part = Token.newInstance(begin, value.length, tag, kind)
+            begin = part.end
+            return part
+        })
     }
 
     /**
@@ -418,6 +451,7 @@ export class Syntax {
             rebindToMap(resolvers),
             cfg.$ignore,
             IdRule.resolve(cfg.$idRule ?? IdRule.resolve('STRICT')),
+            cfg.$split ?? {},
         )
     }
 
@@ -458,6 +492,7 @@ export class Syntax {
                 if (tape.isAt(value)) {
                     buf.push(Token.newInstance(tape.pos, value.length, tag, kind))
                     tape.pos += value.length
+                    break // restart from the longest string
                 }
             }
             if (tape.pos !== start) {
