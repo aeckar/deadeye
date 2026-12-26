@@ -563,7 +563,7 @@ export class Syntax {
             if (tape.isExhausted()) {
                 continue
             }
-            while (!tape.isExhausted() && tape.raw[tape.pos] !== '\n') {
+            while (!tape.isExhausted() && !'\r\n'.includes(tape.raw[tape.pos])) {
                 // Advance past the rest of the current line (or to EOF)
                 tape.pos += 1
             }

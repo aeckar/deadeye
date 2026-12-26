@@ -108,6 +108,7 @@ export const rustLanguage = Syntax.newInstance({
     $idRule: [
         IdRule.resolve('C_LIKE').startPool,
         IdRule.resolve('C_LIKE').partPool + '#', // `#` for raw identifiers
+        true, // names may contain non-ASCII letters
     ],
     $ignore: /\s*/y,
 
@@ -174,7 +175,7 @@ export const rustLanguage = Syntax.newInstance({
         'union',
     ],
     declare: {
-        SELF_TY: 'Self',
+        SELF_TY: /Self(?!\p{XID_Continue})/uy, // not a keyword, since its kind would also be `SELF`
         MACRO_RULES: 'macro_rules!',
         FAT_ARROW: '=>',
         THIN_ARROW: '->',
@@ -182,29 +183,35 @@ export const rustLanguage = Syntax.newInstance({
         PATH_SEP: '::',
         QMARK: '?',
         AT: '@',
+        TILDE: '~', // only valid inside of macros
         RANGE_INCL: '..=',
         RANGE: '..',
         FLOAT: /[0-9][0-9_]*\.[0-9][0-9_]*(?:[eE][-+]?[0-9_]+)?(?:f(?:16|32|64|128))?|[0-9][0-9_]*[eE][-+]?[0-9_]+(?:f(?:16|32|64|128))?/y,
-        LIFETIME: /'[a-zA-Z_][a-zA-Z0-9_]*(?!')/y,
-        RAW_IDENT: /r#[a-zA-Z_][a-zA-Z0-9_]*/y,
-        META_ID: /\$(?!crate\b)[a-zA-Z_][a-zA-Z0-9_]*/y, // `$type` is not a keyword
+        LIFETIME: /'[\p{XID_Start}_]\p{XID_Continue}*(?!')/uy,
+        RAW_IDENT: /r#[\p{XID_Start}_]\p{XID_Continue}*/uy,
+        META_ID: /\$(?!crate(?!\p{XID_Continue}))[\p{XID_Start}_]\p{XID_Continue}*/uy, // `$type` is not a keyword
         DOLLAR: /\$/y, // strings are matched first, so must be a pattern to come after `META_ID`
         HASH: '#',
         LINE_COMMENT: /\/\/.*/y,
         // Patterns safely bypass escaped interior quotes, \" and \'
         STRING: /"(?:[^"\\]|\\[\s\S])*"/y,
         BYTE_STRING: /b"(?:[^"\\]|\\[\s\S])*"/y,
-        BYTE_CHAR: /b'(?:[^'\\]|\\.)'/y,
+        // Escapes may be longer than one character, as in '\x41' and '\u{1F980}'
+        // Unicode flag is needed to read characters such as '🦀' as one instead of two
+        BYTE_CHAR: /b'(?:[^'\\]|\\(?:x[0-9a-fA-F]{2}|.))'/y,
+        CHAR: /'(?:[^'\\\r\n]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.))'/uy,
 
         // Raw strings: r"...", r#"..."#, r##"..."##, and their byte-string forms.
-        // Backreference to `#{1,}` isn't possible in a single sticky regex,
-        // so this caps at a reasonable number of `#` fences (adjust if you need more).
-        RAW_STRING: /r#{0,8}"[\s\S]*?"#{0,8}/y,
-        RAW_BYTE_STRING: /r?b#{0,8}"[\s\S]*?"#{0,8}/y,
+        // Capturing group is required, since both fences must have as many `#`.
+        RAW_STRING: /r(#*)"[\s\S]*?"\1/y,
+        RAW_BYTE_STRING: /br(#*)"[\s\S]*?"\1/y,
 
         // Hex/Binary/Octal checked BEFORE base-10 to prevent early '0' cutoff
         // Must begin with a digit, since names may begin with an underscore
         INTEGER: /(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*)(?:[iu](?:8|16|32|64|128))?/y,
+
+        // Must come after literals, since their prefixes (e.g. `r` in `r"a"`) are valid names
+        ID: /[\p{XID_Start}_]\p{XID_Continue}*/uy,
 
         OPEN_CLOSURE_PARAMS: openClosureParams,
         CLOSE_CLOSURE_PARAMS: closeClosureParams,

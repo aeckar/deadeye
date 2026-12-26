@@ -232,6 +232,69 @@ suite('Rust Tokenizer', () => {
         assert.deepStrictEqual(kinds, ['CHAR'])
     })
 
+    test('char literal may be a long escape sequence or outside of the BMP', () => {
+        for (const src of ["'\\u{1F980}'", "'\\x41'", "'\\''", "'\\\\'", "'🦀'", "'文'"]) {
+            const kinds = extractKinds(rustLanguage.tokenize(`${src}; a`))
+            assert.deepStrictEqual(kinds, ['CHAR', 'SEMICOLON', 'ID'], src)
+        }
+        assert.deepStrictEqual(extractKinds(rustLanguage.tokenize("b'\\x41'")), ['BYTE_CHAR'])
+    })
+
+    test('raw string ends at the fence it began with', () => {
+        for (const src of [
+            'r"a"',
+            'r#"a"b"#',
+            'r##"a"#b"##',
+            'r##"a\n"# "##',
+            'r##""a""##',
+            `r${'#'.repeat(9)}"a"#${'#'.repeat(8)}`,
+        ]) {
+            const kinds = extractKinds(rustLanguage.tokenize(`${src}; a`))
+            assert.deepStrictEqual(kinds, ['RAW_STRING', 'SEMICOLON', 'ID'], src)
+            const byteKinds = extractKinds(rustLanguage.tokenize(`b${src}; a`))
+            assert.deepStrictEqual(byteKinds, ['RAW_BYTE_STRING', 'SEMICOLON', 'ID'], src)
+        }
+    })
+
+    test('names may contain non-ASCII letters', () => {
+        for (const [src, kind] of [
+            ['一', 'ID'],
+            ['été', 'ID'],
+            ['ifé', 'ID'], // not a keyword
+            ['if𝑥', 'ID'], // outside of the BMP
+            ['_é1', 'ID'],
+            ['$é', 'META_ID'],
+            ['$crateé', 'META_ID'],
+            ['r#é', 'RAW_IDENT'],
+            ["'é", 'LIFETIME'],
+            ["'é'", 'CHAR'],
+        ]) {
+            const kinds = extractKinds(rustLanguage.tokenize(`${src} = 1;`))
+            assert.deepStrictEqual(kinds, [kind, 'EQUALS', 'INTEGER', 'SEMICOLON'], src)
+        }
+    })
+
+    test('Self is matched as a whole word', () => {
+        const kinds = extractKinds(rustLanguage.tokenize('Self::A Selfish Selfé MySelf self'))
+        assert.deepStrictEqual(kinds, ['SELF_TY', 'PATH_SEP', 'ID', 'ID', 'ID', 'ID', 'SELF'])
+    })
+
+    test('~ is a single TILDE token', () => {
+        const kinds = extractKinds(rustLanguage.tokenize('(~) => a'))
+        assert.deepStrictEqual(kinds, ['OPEN_PAREN', 'TILDE', 'CLOSE_PAREN', 'FAT_ARROW', 'ID'])
+    })
+
+    test('lifetimes are not char literals', () => {
+        const kinds = extractKinds(rustLanguage.tokenize("<'a,'b>"))
+        assert.deepStrictEqual(kinds, [
+            'OPEN_ANGLE',
+            'LIFETIME',
+            'COMMA',
+            'LIFETIME',
+            'CLOSE_ANGLE',
+        ])
+    })
+
     // =============================================================================================
     // Comments
     // =============================================================================================
@@ -417,6 +480,14 @@ suite('Rust Tokenizer', () => {
     test('unrecognised line does not affect an indented line after it', () => {
         const kinds = extractKinds(rustLanguage.tokenize('    `inline`\n    fn a'))
         assert.deepStrictEqual(kinds, ['UNKNOWN', 'FN', 'ID'])
+    })
+
+    test('unrecognised input does not include the line break after it', () => {
+        for (const lineBreak of ['\n', '\r\n']) {
+            const tokens = rustLanguage.tokenize('`a`' + lineBreak + 'fn')
+            assert.deepStrictEqual(extractKinds(tokens), ['UNKNOWN', 'FN'])
+            assert.strictEqual(tokens[0].end, 3)
+        }
     })
 
     // =============================================================================================

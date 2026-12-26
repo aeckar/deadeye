@@ -697,6 +697,11 @@ export class ScopeStream<ScopeKind extends string> {
             return false
         }
         const cur = this.cur()!
+        if (this.deactivationQueue.length !== 0) {
+            // Discard targets of previous signatures
+            // Always clearing the queue is measurably slower, even if empty
+            this.deactivationQueue.length = 0
+        }
         for (const [idx, pred] of predicates.entries()) {
             if (!pred(this.tokens, this.pos, this, info)) {
                 this.trace('[$()] Fail (predicate $() failed)', kind, idx)
