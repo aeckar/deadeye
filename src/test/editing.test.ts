@@ -154,4 +154,19 @@ suite('Editing', () => {
         await settle()
         assert.strictEqual(read(editor), 'fn f() { &[foo]| }')
     })
+
+    test('completions without a trigger are applied immediately', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        assert.strictEqual(await type('|', 'x'), 'extern "C|" ')
+    })
+
+    test('the shorthand is restored if a refactoring is unavailable', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        const src = 'fn f() { let x = a + b |; }'
+        assert.strictEqual(await type(src, 'x c d  '), 'fn f() { let x = a + b x c d  |; }')
+    })
 })

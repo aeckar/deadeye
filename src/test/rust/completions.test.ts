@@ -70,6 +70,19 @@ function complete(marked: string): string | undefined {
     return typed.slice(0, begin) + snippet + typed.slice(keyIdx + 1)
 }
 
+/** Returns the text to be extracted and its name once the space before `|` is typed. */
+function extracted(marked: string): [string, string] | undefined {
+    const keyIdx = marked.indexOf('|') - 1
+    const content = marked.slice(0, keyIdx) + marked.slice(keyIdx + 2)
+    const document = documentOf(content)
+    const action = match(document, marked[keyIdx], keyIdx)?.completion.action
+    if (!action?.name) {
+        return undefined
+    }
+    const { start, end } = action.range
+    return [content.slice(document.offsetAt(start), document.offsetAt(end)), action.name]
+}
+
 suite('Rust Completions', () => {
     suiteSetup(async () => {
         await IntervalTreeService.start()
@@ -187,6 +200,42 @@ suite('Rust Completions', () => {
             const found = match(document, code[offset], offset)
             const applied = found?.trigger === '' || found?.trigger === (code[offset + 1] ?? '')
             assert.ok(!applied, JSON.stringify(code.slice(0, offset + 1)))
+        }
+    })
+
+    test('extraction covers the nearest scope up to the shorthand', () => {
+        for (const [src, code, name] of [
+            ['fn f() { let y = a * b + c x my sum |; }', 'a * b + c', 'my_sum'],
+            ['fn f() {\n    let y = a * b x area |\n    g();\n}', 'a * b', 'area'], // no semicolon yet
+            ['fn f() { let y = g(a, b) x step 2 |; }', 'g(a, b)', 'step_2'],
+            ['fn f() { let y = x x next x |; }', 'x', 'next_x'],
+            ['fn f() { let y = p.x x get |; }', 'p.x', 'get'],
+            ['fn f() { let y = x as u8 x cast |; }', 'x as u8', 'cast'],
+            ['fn f() { match n { Some(x) => x + 1 x inc |, None => 0 } }', 'x + 1', 'inc'],
+            ['fn f() { if a {\n    b();\n    c();\n    x d |\n} }', 'b();\n    c();', 'd'],
+            ['fn f() { for a in b { c(a); x d | } }', 'c(a);', 'd'],
+        ]) {
+            assert.deepStrictEqual(extracted(src), [code, name], src)
+        }
+    })
+
+    test('extraction is ignored where there is nothing to extract', () => {
+        for (const src of [
+            'fn f() { let y = x a |; }',
+            'fn f() { let y = a * x |; }',
+            'fn f() { let y = a * x b |; }',
+            'fn f() { let y = p.x b |; }',
+            'fn f() { let y = a x |; }', // no name
+            'fn f() { let y = a x as u8 |; }',
+            'fn f() { let y = a x 2 b |; }',
+            'fn f() { let y = g(a, b x c |); }',
+            'fn f() { let y = a x b | + c; }',
+            'fn f() { let y = a; // b x c |\n }',
+            'fn f() { let y = "a x b |"; }',
+            'fn f(a: u8 x b |) {}',
+            'a x b |',
+        ]) {
+            assert.strictEqual(extracted(src), undefined, src)
         }
     })
 })

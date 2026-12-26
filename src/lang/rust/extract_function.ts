@@ -1,0 +1,141 @@
+import rustScopes from '@/lang/rust/scopes'
+import { CompletionContext } from '@/schema/completions'
+import { ScopeKind } from '@/schema/scopes'
+import { Token } from '@/schema/syntax'
+import { toSnakeCase } from '@/utils/char_type'
+import { TRIVIA } from '@/utils/constants'
+import { CodeAction, Command, Range } from 'vscode'
+
+/** Scopes whose contents can be moved to a function. */
+const EXTRACTABLE = [
+    'assignment',
+    'closure',
+    'matchArm',
+    'conditional',
+    'else',
+    'loop',
+    'whileLoop',
+    'forLoop',
+] as const
+
+/** Tokens that can end an expression or statement. */
+const CODE_END: readonly string[] = [
+    'ID',
+    'RAW_IDENT',
+    'SELF',
+    'TRUE',
+    'FALSE',
+    'AWAIT',
+    'INTEGER',
+    'FLOAT',
+    'STRING',
+    'BYTE_STRING',
+    'RAW_STRING',
+    'RAW_BYTE_STRING',
+    'CHAR',
+    'BYTE_CHAR',
+    'CLOSE_PAREN',
+    'CLOSE_BRAC',
+    'CLOSE_CURLY',
+    'QMARK',
+    'SEMICOLON',
+]
+
+/** The words after `x`. The first must be a valid name, but the others may be digits. */
+const NAME = /^\s+[\p{XID_Start}_]\p{XID_Continue}*(?:\s+\p{XID_Continue}+)*$/u
+
+/**
+ * Returns the function name given by `x first second` directly before the offset,
+ * along with the offset of `x`.
+ *
+ * Since `x` is a common name, it must be located between the code to extract and another name.
+ * This is never valid Rust, except inside of macros.
+ */
+export function functionNameBefore(
+    docText: string,
+    tokens: readonly Token[],
+    end: number,
+): { begin: number; name: string } | undefined {
+    const lineBegin = docText.lastIndexOf('\n', end - 1) + 1
+    let prev: Token | undefined // ignores comments
+    for (const [idx, tok] of tokens.entries()) {
+        if (tok.begin >= end) {
+            break
+        }
+        if (
+            tok.begin >= lineBegin &&
+            docText.slice(tok.begin, tok.end) === 'x' &&
+            tokens[idx + 1]?.kind === 'ID' && // not a keyword, as in `x as u8`
+            prev &&
+            CODE_END.includes(prev.kind)
+        ) {
+            const words = docText.slice(tok.end, end)
+            if (NAME.test(words)) {
+                return { begin: tok.begin, name: toSnakeCase(words.trim().split(/\s+/)) }
+            }
+        }
+        if (!(TRIVIA as readonly string[]).includes(tok.kind)) {
+            prev = tok
+        }
+    }
+    return undefined
+}
+
+/**
+ * Returns the range from the start of the nearest scope to the given offset,
+ * excluding surrounding whitespace, which rust-analyzer does not allow.
+ *
+ * Returns `undefined` if this is not a complete expression or list of statements.
+ */
+export function extractableRange(
+    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
+    end: number,
+): Range | undefined {
+    const scope = ctx.nearestScope
+    if (!scope || !ctx.isNearestScope(EXTRACTABLE)) {
+        return undefined
+    }
+    const { text, tokens, context } = ctx.docInfo
+    const contents = text.slice(scope.begin, end)
+    if (!contents.trim()) {
+        return undefined
+    }
+    let depth = 0
+    for (let idx = scope.markerTokenPos; idx < tokens.length && tokens[idx].begin < end; ++idx) {
+        const tok = tokens[idx]
+        if (tok.begin < scope.begin) {
+            continue
+        }
+        if (tok.isOpenBracket()) {
+            depth += 1
+        } else if (tok.isCloseBracket()) {
+            depth -= 1
+        }
+    }
+    if (depth !== 0) {
+        return undefined // inside of brackets, such as those of a call
+    }
+    const begin = scope.begin + contents.length - contents.trimStart().length
+    return context.range(begin, scope.begin + contents.trimEnd().length)
+}
+
+/**
+ * Returns the command that extracts a function, given a code action by rust-analyzer.
+ *
+ * If there are multiple kinds of extraction, they are grouped into a single action,
+ * which prompts the user to choose one. To skip the prompt, the command is taken from the group.
+ */
+export function extractFunctionCommand(action: CodeAction): Command | undefined {
+    const title = 'Extract into function'
+    if (action.title === title) {
+        return action.command
+    }
+    const group: unknown = action.command?.arguments?.[0]
+    if (!Array.isArray(group)) {
+        return undefined
+    }
+    const item = group.find(e => e?.label === title)
+    return (
+        item && { title, command: 'rust-analyzer.resolveCodeAction', arguments: [item.arguments] }
+    )
+}

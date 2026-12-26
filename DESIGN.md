@@ -10,7 +10,14 @@ This project began as a set of [HyperSnips](https://github.com/draivin/hsnips) s
 - **Cost per snippet:** Snippets are tested one after another on every keystroke, and each repeats the work of inferring its context. Here, tokens and scopes are derived once per edit and shared by every completion resolver.
 - **Late expansion:** Snippets expand after the character is inserted, by deleting the shorthand and then inserting its replacement. Keys typed in the meantime may interfere. Here, keystrokes are intercepted, handled in order, and expanded in a single edit.
 
-Existing parsers were also considered as a replacement for the tokenizer and scope registry. Costs are per keystroke in a Rust file of about 1,000 lines:
+Tree-sitter and language servers were also considered as a replacement for the tokenizer and scope registry. Neither fits as well as a small engine of our own, for the following reasons:
+
+- **Incomplete code:** Shorthands are typed mid-statement, so the code around them is rarely valid. Our scopes are found from nearby tokens and the scopes around them, so they can be recognized before the code is complete.
+- **Expression-level scopes:** Completions depend on scopes such as `closureParams` and `matchArm`. The symbols reported by a language server typically stop at declarations.
+- **Synchronous access:** Tokens and scopes can be read directly while handling a keystroke, instead of waiting for a response from another process.
+- **Shallow context:** Completions only need to know the nearest few scopes, not the meaning of the entire program.
+
+Costs are per keystroke in a Rust file of about 1,000 lines:
 
 | Approach                                                  | Cost                 | Drawback                                                               |
 | :-------------------------------------------------------- | :------------------- | :--------------------------------------------------------------------- |

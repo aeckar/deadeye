@@ -1,8 +1,14 @@
 import log from '@/logger'
-import { Completion, CompletionContext, CompletionStrategy } from '@/schema/completions'
+import {
+    Completion,
+    CompletionAction,
+    CompletionContext,
+    CompletionStrategy,
+} from '@/schema/completions'
 import DocumentInfoService from '@/services/document_info_service'
 import LanguageInfoService from '@/services/language_info_service'
 import {
+    CodeAction,
     commands,
     ExtensionContext,
     Hover,
@@ -13,7 +19,12 @@ import {
     TextEditor,
     ThemeColor,
     window,
+    workspace,
+    WorkspaceEdit,
 } from 'vscode'
+
+/** How long to wait for another extension in milliseconds, since typing is paused meanwhile. */
+const ACTION_TIMEOUT = 2000
 
 /**
  * Keeps track of the current completion strategy,
@@ -79,8 +90,7 @@ class TextInsertionService {
         }
         const keyIn = args.text
         const strategy = this.strategy
-        const trigger = strategy?.trigger
-        if (strategy && (trigger === '' || trigger === keyIn)) {
+        if (strategy?.trigger === keyIn) {
             this.strategy = null
             // the cursor may not move, so do not rely on `cancelCompletion`
             editor.setDecorations(this.targetDecoration, [])
@@ -94,9 +104,17 @@ class TextInsertionService {
         const updated = canComplete && this.updateStrategy(editor, keyIn)
         // replaces selections, closes brackets, and supports multiple cursors
         await commands.executeCommand('default:type', args)
-        if (updated && this.strategy) {
-            editor.setDecorations(this.targetDecoration, [this.strategy.completion.target])
+        if (!updated || !this.strategy) {
+            return
         }
+        const { completion, trigger } = this.strategy
+        if (trigger === '') {
+            this.strategy = null
+            await this.runCompletion(editor, completion)
+            return
+        }
+        const { target, action } = completion
+        editor.setDecorations(this.targetDecoration, action ? [action.range, target] : [target])
     }
 
     /**
@@ -154,7 +172,74 @@ class TextInsertionService {
         if (applied && completion.endCursorPos) {
             editor.selection = new Selection(completion.endCursorPos, completion.endCursorPos)
         }
-        return applied
+        if (!applied || !completion.action) {
+            return applied
+        }
+        const { version } = editor.document
+        if (await this.runAction(editor, completion.action)) {
+            return true
+        }
+        window.setStatusBarMessage(
+            'Deadeye: Refactoring unavailable. The language server may still be loading',
+            5000,
+        )
+        if (editor === window.activeTextEditor && editor.document.version === version) {
+            await commands.executeCommand('undo') // restore shorthand
+        }
+        return false
+    }
+
+    /** Returns true if the code action was found and applied. */
+    private static async runAction(editor: TextEditor, action: CompletionAction): Promise<boolean> {
+        const { document } = editor
+        const { uri, version } = document
+        try {
+            const found = await withTimeout(
+                commands.executeCommand<CodeAction[]>(
+                    'vscode.executeCodeActionProvider',
+                    uri,
+                    action.range,
+                    action.kind,
+                ),
+            )
+            for (const codeAction of found ?? []) {
+                const command = action.resolver(codeAction)
+                if (command) {
+                    await withTimeout(
+                        commands.executeCommand(command.command, ...(command.arguments ?? [])),
+                    )
+                    if (document.version === version) {
+                        return false // took too long, or had no effect
+                    }
+                    if (action.name !== undefined) {
+                        await this.renameSymbol(editor, action.name)
+                    }
+                    return true
+                }
+            }
+        } catch (e) {
+            log.error(`Exception while running code action: ${e}`)
+        }
+        return false
+    }
+
+    /** Renames the symbol at the cursor, along with every reference to it. */
+    private static async renameSymbol(editor: TextEditor, name: string): Promise<void> {
+        try {
+            const edit = await withTimeout(
+                commands.executeCommand<WorkspaceEdit>(
+                    'vscode.executeDocumentRenameProvider',
+                    editor.document.uri,
+                    editor.selection.active,
+                    name,
+                ),
+            )
+            if (edit) {
+                await workspace.applyEdit(edit)
+            }
+        } catch (e) {
+            log.error(`Exception while renaming symbol: ${e}`) // keep the default name
+        }
     }
 
     static cancelCompletion(editor: TextEditor) {
@@ -165,6 +250,19 @@ class TextInsertionService {
         }
         this.strategy = null
         editor.setDecorations(this.targetDecoration, []) // reset decorations
+    }
+}
+
+/** Resolves to `undefined` if the operation takes too long. */
+async function withTimeout<T>(operation: Thenable<T>): Promise<T | undefined> {
+    let timer: NodeJS.Timeout | undefined
+    const timeout = new Promise<undefined>(resolve => {
+        timer = setTimeout(() => resolve(undefined), ACTION_TIMEOUT)
+    })
+    try {
+        return await Promise.race([operation, timeout])
+    } finally {
+        clearTimeout(timer)
     }
 }
 

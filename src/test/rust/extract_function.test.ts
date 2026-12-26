@@ -1,0 +1,39 @@
+import { extractFunctionCommand } from '@/lang/rust/extract_function'
+import * as assert from 'assert'
+import { CodeAction } from 'vscode'
+
+/** Returns a code action with the given arguments, in the format used by rust-analyzer. */
+function actionOf(...args: unknown[]): CodeAction {
+    const action = new CodeAction('Extract into...')
+    action.command = { title: '', command: 'rust-analyzer.applyActionGroup', arguments: args }
+    return action
+}
+
+suite('Rust Function Extraction', () => {
+    test('the command is taken from the group', () => {
+        const action = actionOf([
+            { label: 'Extract into variable', arguments: { id: 0 } },
+            { label: 'Extract into function', arguments: { id: 1 } },
+        ])
+        const { command, arguments: args } = extractFunctionCommand(action)!
+        assert.strictEqual(command, 'rust-analyzer.resolveCodeAction')
+        assert.deepStrictEqual(args, [{ id: 1 }])
+    })
+
+    test('the command is used directly if it is the only kind of extraction', () => {
+        const action = actionOf({ id: 1 })
+        action.title = 'Extract into function'
+        assert.strictEqual(extractFunctionCommand(action), action.command)
+    })
+
+    test('other code actions are ignored', () => {
+        for (const action of [
+            new CodeAction('Extract into variable'),
+            actionOf(),
+            actionOf([]),
+            actionOf([{ label: 'Extract into variable', arguments: {} }]),
+        ]) {
+            assert.strictEqual(extractFunctionCommand(action), undefined)
+        }
+    })
+})

@@ -133,7 +133,6 @@ fn closure_block() -> u32 {
 }
 
 fn closure_argument(items: Vec<u32>) -> u32 {
-    items.iter().for_each(|x| { println!("{x}"); });
     let after = 1;
     after
 }

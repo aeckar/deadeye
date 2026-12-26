@@ -1,3 +1,8 @@
+import {
+    extractableRange,
+    extractFunctionCommand,
+    functionNameBefore,
+} from '@/lang/rust/extract_function'
 import { extractRustTargetReversed } from '@/lang/rust/extract_target'
 import rustScopes from '@/lang/rust/scopes'
 import { Completion, CompletionRegistry } from '@/schema/completions'
@@ -989,6 +994,58 @@ Inserts \`println!("$0")\`.
                 preview: md`Insert parameter layout: \`${expansion}\`.`,
                 target: rangeBefore(ctx.cursor, flags.size + 1),
                 snippet: expansion,
+            })
+        },
+    },
+    {
+        docs: md`
+            Extracts the code before the shorthand into a function, using rust-analyzer.
+
+            \`let total = price * qty x line total  \` → \`let total = line_total(price, qty)\`
+
+            Triggered by a second space, since the words of the name are separated by spaces.
+
+            Everything from the start of the nearest scope is extracted, which is highlighted
+            before the completion is triggered.
+
+            **Constraints:**
+
+            - Nearest scope is \`assignment\`, \`closure\`, \`matchArm\`, \`conditional\`, \`else\`,
+              or any loop
+            - Directly after an expression or statement
+            - Last words in the scope, or in the line
+            - Not inside of parentheses or brackets within the scope
+        `,
+        minLookbehind: 'x a '.length,
+        trigger: ' ',
+        resolver(ctx) {
+            const tape = ctx.left().reversed()
+            if (!tape.consumeAt(' ') || Tape.isWs(tape.cur() ?? ' ')) {
+                return undefined
+            }
+            const { document, text, tokens, context } = ctx.docInfo
+            const end = document.offsetAt(ctx.cursor.translate(0, -1)) // excludes key-in
+            const shorthand = functionNameBefore(text, tokens, end)
+            if (!shorthand) {
+                return undefined
+            }
+            const [rest] = text.slice(end, ctx.nearestScope?.end).split(/\r?\n/, 1)
+            const range = extractableRange(ctx, shorthand.begin)
+            if (!range || rest.trim()) {
+                return undefined
+            }
+            const line = ctx.left().rest()
+            const code = line.slice(0, context.pos(shorthand.begin).character).trimEnd()
+            return Completion.newInstance({
+                preview: md`Extract highlighted code into \`${shorthand.name}\`.`,
+                target: rangeBefore(ctx.cursor, line.length - code.length),
+                snippet: '',
+                action: {
+                    kind: 'refactor.extract',
+                    range,
+                    resolver: extractFunctionCommand,
+                    name: shorthand.name,
+                },
             })
         },
     },

@@ -169,6 +169,8 @@ Start each `require` list with `either`. Scopes are looked up by the tokens give
 
 Completion registries are defined in `completions.ts`, permits declaring what completions should be available on every keystroke, given the tokens and scopes found for the document in the context passed to each completion resolver.
 
+A completion may also declare an `action`, which requests an edit from another extension, such as extracting a function using rust-analyzer. Resolvers only describe the action, since it is applied by `TextInsertionService`.
+
 ```mermaid
 %%{init: {'flowchart': {'defaultRenderer': 'elk'}}}%%
 graph TD
@@ -237,6 +239,7 @@ Tests are organized by language, then by subject.
     - `scopes.test.ts`: Scopes produced by `scopes.ts`.
     - `completions.test.ts`: Completions resolved from `completions.ts`, against documents that are never opened.
     - `extract_target.test.ts`: Targets extracted by `extract_target.ts`.
+    - `extract_function.test.ts`: Commands chosen by `extract_function.ts`.
 
 When writing unit tests, favor testing `Tape` parsing logic and scope resolution over simulating user input streams, since unit-level cursor assertions execute significantly faster and yield clearer stack traces.
 

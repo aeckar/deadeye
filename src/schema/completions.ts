@@ -1,7 +1,7 @@
 //! Completion registry schema and utilities.
 //!
 //! Also provides algorithms and data structures used to parse completion shorthands.
-import { MarkdownString, Position, Range, TextDocument, window } from 'vscode'
+import { CodeAction, Command, MarkdownString, Position, Range, TextDocument, window } from 'vscode'
 
 import DocumentInfo from '@/document_info'
 import { Token } from '@/schema/syntax'
@@ -140,6 +140,25 @@ export class CompletionFamily<ScopeKind extends string> {
 }
 
 /**
+ * An edit made by another extension, such as a language server.
+ *
+ * Only describes the edit, since completion resolvers should not run commands themselves.
+ */
+export type CompletionAction = {
+    /** The kind of code action to request, such as `refactor.extract`. */
+    readonly kind: string
+
+    /** The code to be edited, which must be located before {@link Completion.target}. */
+    readonly range: Range
+
+    /** Returns the command that applies the code action, or `undefined` if it is not the right one. */
+    readonly resolver: (action: CodeAction) => Command | undefined
+
+    /** If defined, is given to the symbol at the cursor after the code action is applied. */
+    readonly name?: string
+}
+
+/**
  * Configuration parameter for {@link Completion}.
  * @see {@link Completion.newInstance}
  */
@@ -152,6 +171,9 @@ export type CompletionConfig = {
 
     /** @see {@link Completion.snippet} */
     readonly snippet: string
+
+    /** @see {@link Completion.action} */
+    readonly action?: CompletionAction
 
     /** @see {@link Completion.errors} */
     readonly errors?: readonly Range[]
@@ -217,6 +239,13 @@ export class Completion {
 
         /** The final position of the cursor after the snippet has been inserted. */
         readonly endCursorPos?: Position,
+
+        /**
+         * If defined, is applied after the snippet has been inserted.
+         *
+         * If it is unavailable, the shorthand is restored.
+         */
+        readonly action?: CompletionAction,
     ) {}
 
     static newInstance(cfg: CompletionConfig) {
@@ -244,6 +273,7 @@ export class Completion {
             undefined, //todo warnings
             cfg.insertAt,
             cfg.endCursorPos,
+            cfg.action,
         )
     }
 }

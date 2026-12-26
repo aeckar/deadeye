@@ -121,6 +121,7 @@ export const rustLanguage = Syntax.newInstance({
         GE: ['CLOSE_ANGLE', 'EQUALS'],
     },
 
+    // assumes Rust 2018 or later, where `dyn` is a strict keyword
     keywords: [
         'as',
         'async',
@@ -187,6 +188,8 @@ export const rustLanguage = Syntax.newInstance({
         RANGE_INCL: '..=',
         RANGE: '..',
         FLOAT: /[0-9][0-9_]*\.[0-9][0-9_]*(?:[eE][-+]?[0-9_]+)?(?:f(?:16|32|64|128))?|[0-9][0-9_]*[eE][-+]?[0-9_]+(?:f(?:16|32|64|128))?/y,
+        // Also matches loop labels, such as `'a: loop`
+        // Lookahead prevents conflicts with character literals, such as `'a'`
         LIFETIME: /'[\p{XID_Start}_]\p{XID_Continue}*(?!')/uy,
         RAW_IDENT: /r#[\p{XID_Start}_]\p{XID_Continue}*/uy,
         // `$type` is not a keyword, but `$crate` is
