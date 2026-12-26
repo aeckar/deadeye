@@ -27,13 +27,12 @@ class ScopeBreadcrumbsService {
                 this.updateBreadcrumbs(editor)
             }),
 
-
             // Refresh on open new file or once language is inferred
             workspace.onDidOpenTextDocument(document => {
                 if (document === window.activeTextEditor?.document) {
                     this.updateBreadcrumbs(window.activeTextEditor)
                 }
-            })
+            }),
         )
         this.statusBarItem.tooltip = 'Current Scope Hierarchy'
     }
@@ -52,9 +51,7 @@ class ScopeBreadcrumbsService {
             this.statusBarItem.hide()
             return
         }
-        const breadcrumbs = docInfo
-            .selectScopes(offset)
-            .map(e => e.kind)
+        const breadcrumbs = docInfo.selectScopes(offset).map(e => e.kind)
         if (breadcrumbs.length === 0) {
             this.statusBarItem.hide()
             return

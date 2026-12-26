@@ -139,7 +139,7 @@ function deactivate() {
 
 Three configuration schemas are implemented, each providing information about a document depending on the language it is written in. Each comprises of a variety of classes and utilities that perform related functions. They each provide robust configurations for declaring how a language should behave.
 
-Syntax configurations defined in `tokens.ts`, permits declaring what tokens exist within a language. This enables the integrated lexer to tokenize any document in that language. Tokens can be any of the following: string, keyword (whole string), regex, matcher on `Tape`.
+Syntax configurations defined in `syntax.ts`, permits declaring what tokens exist within a language. This enables the integrated lexer to tokenize any document in that language. Tokens can be any of the following: string, keyword (whole string), regex, matcher on `Tape`.
 
 Scope registries are defined in `scopes.ts`, permits declaring what scopes exist within a language.
 This enables contextual decision-making as to whether a completion can fire or not.
@@ -203,6 +203,9 @@ Unit tests are dispatched and synced using [Mocha](https://mochajs.org/).
 
 - `runTests.ts`: Initializes Mocha and reads `.test.ts` files before delegating to the test runner.
 - `<...LANG_ID>.test.ts`: Unit test suite for each supported language.
+- `completions.test.ts`: Resolves Rust completions against documents that are never opened.
+- `extract_target.test.ts`: Extraction of Rust completion targets.
+- `editing.test.ts`: Typing and deletion in an actual editor. Reserved for behavior that depends on VS Code, since it is slow.
 
 When writing unit tests, favor testing `Tape` parsing logic and scope resolution over simulating user input streams, since unit-level cursor assertions execute significantly faster and yield clearer stack traces.
 

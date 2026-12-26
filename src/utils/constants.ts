@@ -11,13 +11,5 @@ export const DIGIT = '0123456789'
 export const EXTENSION_NAME = 'Deadeye'
 export const INDENT_SIZE = 4
 
-export const CLOSE_BRACKETS: Readonly<Record<string, string>> = Object.freeze({
-    '(': ')',
-    '[': ']',
-    '{': '}',
-    '<': '>',
-    '|': '|',
-})
-
 /** Codicon `$(chevron-right)` was considered as a replacement, but was too wide. */
 export const BREADCRUMB_SEP = Object.freeze('\u276f')

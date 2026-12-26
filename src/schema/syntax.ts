@@ -169,10 +169,12 @@ export class Token extends Span {
     /**
      * Returns true if the token is editable per character.
      *
+     * Aside from `ID` and comments, this includes any kind ending in '_ID'.
+     *
      * This attribute is purposely left uncached to reduce overhead during tokenization.
      */
     static isEditable(kind: TokenKind): boolean {
-        return kind === 'ID' || kind.endsWith('COMMENT')
+        return kind === 'ID' || kind.endsWith('_ID') || kind.endsWith('COMMENT')
     }
 
     /**
@@ -247,7 +249,7 @@ export class Token extends Span {
 
 /**
  * Parses tokens manually as a last resort when strings and regexes will not suffice.
- * 
+ *
  * Returns the matching substring, or an empty string if resolution fails.
  *
  * Resolvers should not store state between calls, since tokenization may begin mid-file.
@@ -312,7 +314,7 @@ export class Syntax {
 
         /**
          * Tokens matched by manipulating a tape.
-         * 
+         *
          * After executing the resolver, the position of the tape is restored.
          */
         private readonly resolvers: Map<TokenKind, Tagged<TokenResolver>>,
@@ -411,7 +413,7 @@ export class Syntax {
      * - **Pattern:** Declaration order, declared first
      *
      * Inherited tokens can be overriden
-     * 
+     *
      * # Implementation
      *
      * An attempt was made to enforce vocabulary inheritance rules, but the consequences were:
@@ -440,7 +442,8 @@ export class Syntax {
         for (const parent of cfg.inherit ?? []) {
             const lang = Syntax.resolve(parent)
             for (const [kind, text] of lang.strings.entries()) {
-                if (kind in cfg.declare) {  // allow overrides
+                if (kind in cfg.declare) {
+                    // allow overrides
                     continue
                 }
                 strings[kind] = tagger.tag(text.value)

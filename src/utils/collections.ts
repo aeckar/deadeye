@@ -52,11 +52,6 @@ export function entries<K extends JsKey, V>(o: Record<K, V>): [K, V][] {
  */
 export type Comparator<T> = (cur: T, next: T) => number
 
-/** Concatenates all values to a string in the same order they were inserted. */
-export function joinValues<K, V>(map: Map<K, V>): string {
-    return [...map].map(([_, sub]) => sub).join('')
-}
-
 /**
  * Returns a map, sorted using the given comparators in order, for the given entries.
  *

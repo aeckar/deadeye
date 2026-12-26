@@ -1,4 +1,4 @@
-# Deadeye 
+# Deadeye
 
 [![VS Code Extension](https://img.shields.io/badge/VS%20Code-Extension-blue?style=for-the-badge&logo=visual-studio-code)](https://marketplace.visualstudio.com/items?itemName=andrepimenta.claude-code-chat)
 [![TypeScript](https://img.shields.io/badge/Built%20with-TypeScript-3178C6?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
@@ -15,7 +15,6 @@ find circular module deps:
 
 resolve @ imports:
 `pnpm dlx relative-to-alias -s ./src -a '@' --ap ./src`
-
 
 changing log level in command pallette (ctrl-shift-p)
 `Developer: Set Log Level`

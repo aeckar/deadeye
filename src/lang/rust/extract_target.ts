@@ -31,6 +31,7 @@ const SIGIL_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
 /** Tokens that may end an operand. */
 const OPERAND_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
     'ID',
+    'META_ID',
     'RAW_IDENT',
     'SELF',
     'SELF_TY',
@@ -75,6 +76,11 @@ export function extractTarget(docText: string, tokens: readonly Token[], begin: 
 /**
  * Returns the Rust type/path target ending at the given token.
  *
+ * Also leaves out:
+ * - Declarations before a return type: `fn f() ->` in `fn f() -> u8`
+ * - Attributes: `#[a]` in `#[a] u8`
+ * - Headers before an implementing type: `impl A for` in `impl A for B`
+ *
  * @see {@link extractTarget}
  */
 export function extractRustTargetReversed(
@@ -97,7 +103,25 @@ function findTargetBound(
 ): number | undefined {
     const unclosed: string[] = [] // types of the brackets entered, but not exited
     let bound: number | undefined
+    let returnTypeBound: number | undefined
+    let attributeBound: number | undefined
     for (let idx = begin; idx >= 0 && idx < tokens.length; idx += step) {
+        if (step === -1 && unclosed.length === 0) {
+            if (tokens[idx].kind === 'THIN_ARROW') {
+                returnTypeBound = bound
+            } else if (tokens[idx].kind === 'FN' && tokens[idx + 1]?.kind !== 'OPEN_PAREN') {
+                return returnTypeBound ?? bound // was a declaration, not a function type
+            } else if (tokens[idx].kind === 'FOR' && tokens[idx + 1]?.kind !== 'OPEN_ANGLE') {
+                return bound // was `impl A for B`, not `for<'a> A`
+            } else if (tokens[idx].kind === 'CLOSE_BRAC') {
+                attributeBound = bound
+            } else if (
+                tokens[idx].kind === 'HASH' &&
+                (tokens[idx + 1]?.kind === 'OPEN_BRAC' || tokens[idx + 1]?.kind === 'BANG')
+            ) {
+                return attributeBound // was `#[a]` or `#![a]`, not `#a` inside of `quote!`
+            }
+        }
         const parts = splitBrackets(tokens[idx])
         for (const part of step === 1 ? parts : parts.reverse()) {
             if (unclosed.length === 0 && (STOP_KINDS.has(part.kind) || isInfix(idx))) {

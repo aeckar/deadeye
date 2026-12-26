@@ -48,6 +48,9 @@ suite('Rust Target Extraction', () => {
             '-1',
             'f(a < b, c >> 1)',
             'f(|x| x > 1)',
+            '$a',
+            '&$a.b',
+            '#a',
         ]) {
             assert.strictEqual(forward(`= ${target};`, '= '), target)
             assert.strictEqual(reversed(`= ${target};`, ';'), target)
@@ -81,6 +84,23 @@ suite('Rust Target Extraction', () => {
         assert.strictEqual(reversed('f(a: T, b: impl A<Item = u8>'), 'impl A<Item = u8>')
     })
 
+    test('return type does not include its declaration', () => {
+        assert.strictEqual(reversed('fn f() -> u8'), 'u8')
+        assert.strictEqual(reversed('fn f(a: u8) -> fn(u8) -> u8'), 'fn(u8) -> u8')
+    })
+
+    test('target does not include attributes', () => {
+        assert.strictEqual(reversed('#[a] u8'), 'u8')
+        assert.strictEqual(reversed('#[a] #[b(c)] d[0]'), 'd[0]')
+        assert.strictEqual(reversed('#![a]\nb'), 'b')
+        assert.strictEqual(reversed('#[a]'), '')
+    })
+
+    test('type in a trait implementation does not include the trait', () => {
+        assert.strictEqual(reversed('impl A for B<u8>'), 'B<u8>')
+        assert.strictEqual(reversed("dyn for<'a> Fn(&'a u8)"), "dyn for<'a> Fn(&'a u8)")
+    })
+
     test('target ends before a bracket without a match', () => {
         assert.strictEqual(forward('a(b'), 'a')
         assert.strictEqual(reversed('a b)'), '')
@@ -88,6 +108,11 @@ suite('Rust Target Extraction', () => {
         assert.strictEqual(reversed('(a'), 'a')
         assert.strictEqual(forward('Vec<Vec<u8>>', 'Vec<'), 'Vec<u8>')
         assert.strictEqual(reversed('<<T as X>::Y', ' as X>::Y'), 'T')
+    })
+
+    test('metavariable may be an operand or the name of a function', () => {
+        assert.strictEqual(reversed('$a & b'), 'b')
+        assert.strictEqual(reversed('fn $f() -> u8'), 'u8')
     })
 
     test('operator between operands is not a leading sigil', () => {

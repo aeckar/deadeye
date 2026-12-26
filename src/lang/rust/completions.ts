@@ -1,14 +1,11 @@
 import { extractRustTargetReversed } from '@/lang/rust/extract_target'
-import { inferType } from '@/lang/rust/infer_type'
 import rustScopes from '@/lang/rust/scopes'
 import { Completion, CompletionRegistry } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
 import Tape from '@/tape'
-import { toScreamCase, toSnakeCase } from '@/utils/char_type'
-import { joinValues } from '@/utils/collections'
 import { md } from '@/utils/diagnostics'
-import { reverse } from '@/utils/strings'
-import { after, rangeBefore } from '@/utils/vscode'
+import { rangeBefore } from '@/utils/vscode'
+import { Range } from 'vscode'
 
 // optimizing docs should add proper punctation, capitalization
 // toggle mode for automatic tab-out by delimiter
@@ -268,121 +265,132 @@ grey squiggly when left of scope marker to show help
 //todo configuration for type preferences, also docs for thee
 
 const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScopes>>(
-    {
-        docs: md`
-            Formats identifier chunks and begins a type annotation.
-
-            \`let this my var \` → \`let this_my_var:\`
-
-            **Constraints:**
-
-            - Nearest scope is one of the following
-                - \`fnParams\`, \`closureParams\`, \`struct\`,
-        `,
-        minLookbehind: 1,
-        trigger: ' ',
-        resolver(ctx) {
-            if (!ctx.isNearestScope(['fnParams', 'closureParams', 'struct'])) {
-                return undefined
-            }
-            const tape = ctx.left().reversed()
-            if (!tape.consumeAt(' ')) {
-                return undefined
-            }
-            const { language } = ctx.docInfo.langInfo
-            const chunks = tape.consumeChunks(language.idRule.isPart).map(reverse)
-            if (chunks.length === 0) {
-                return undefined
-            }
-            const id = toSnakeCase(chunks)
-            const infer = inferType(chunks)
-            const snippet = `${id}: ${infer ? `\${1:${infer}}` : ''}`
-            return Completion.newInstance({
-                preview: md`Insert \`${snippet}\`.`,
-                target: rangeBefore(ctx.cursor, id.length + ' '.length),
-                snippet,
-            })
-        },
-    },
-    {
-        docs: md`
-            Formats identifier chunks and begins an assignment.
-
-            \`const one two three \` → \`const ONE_TWO_THREE = \`
-
-            **Constraints:**
-
-            - Nearest scope is \`assignment\`
-        `,
-        minLookbehind: 1,
-        trigger: '',
-        resolver(ctx) {
-            if (!ctx.isNearestScope('assignment')) {
-                return undefined
-            }
-            const tape = ctx.left().reversed()
-            const { language } = ctx.docInfo.langInfo
-            const { tokens } = ctx.docInfo
-            const chunks = tape.consumeChunks(language.idRule.isPart).map(reverse)
-            if (chunks.length === 0) {
-                return undefined
-            }
-            let id: string
-            const marker = tokens[ctx.nearestScope!.markerTokenPos].tag
-            if (
-                marker === language.tagForKind('CONST') ||
-                marker === language.tagForKind('STATIC')
-            ) {
-                id = toScreamCase(chunks)
-            } else {
-                id = toSnakeCase(chunks)
-            }
-            const snippet = `${id} = `
-            return Completion.newInstance({
-                preview: md`Insert \`${snippet}\`.`,
-                target: rangeBefore(ctx.cursor, tape.pos),
-                snippet,
-            })
-        },
-    },
-    {
-        docs: md`
-            Begins a type annotation.
-
-            \`let this_my_var = 2 \` → \`let this_my_var: /* stop here */ = 2\`
-
-            **Constraints:**
-
-            - Nearest scope is \`assignment\`
-        `,
-        minLookbehind: 1,
-        trigger: ' ',
-        resolver(ctx) {
-            if (!ctx.isNearestScope('assignment')) {
-                return undefined
-            }
-            const tape = ctx.left().reversed()
-            const { language } = ctx.docInfo.langInfo
-            const { tokens } = ctx.docInfo
-            const chunks = tape.consumeChunks(language.idRule.isPart).map(reverse)
-            if (chunks.length === 0 || chunks.at(-1)!.toLowerCase() !== 'is') {
-                return undefined
-            }
-            chunks.length -= 1 // remove `is`
-            let id: string
-            const marker = tokens[ctx.nearestScope!.markerTokenPos].tag
-            if (marker === language.tagForKind('CONST')) {
-                id = toScreamCase(chunks)
-            } else {
-                id = toSnakeCase(chunks)
-            }
-            return Completion.newInstance({
-                preview: md`Insert \`${id} = \`.`,
-                target: rangeBefore(ctx.cursor, tape.pos),
-                snippet: id + ' = ',
-            })
-        },
-    },
+    // todo: disabled, since it rewrites ordinary code
+    // - `isPart` must stay bound to its `IdRule`
+    // - the target must cover every chunk, not only the length of the formatted name
+    // {
+    //     docs: md`
+    //         Formats identifier chunks and begins a type annotation.
+    //
+    //         \`let this my var \` → \`let this_my_var:\`
+    //
+    //         **Constraints:**
+    //
+    //         - Nearest scope is one of the following
+    //             - \`fnParams\`, \`closureParams\`, \`struct\`,
+    //     `,
+    //     minLookbehind: 1,
+    //     trigger: ' ',
+    //     resolver(ctx) {
+    //         if (!ctx.isNearestScope(['fnParams', 'closureParams', 'struct'])) {
+    //             return undefined
+    //         }
+    //         const tape = ctx.left().reversed()
+    //         if (!tape.consumeAt(' ')) {
+    //             return undefined
+    //         }
+    //         const { language } = ctx.docInfo.langInfo
+    //         const chunks = tape.consumeChunks(language.idRule.isPart).map(reverse)
+    //         if (chunks.length === 0) {
+    //             return undefined
+    //         }
+    //         const id = toSnakeCase(chunks)
+    //         const infer = inferType(chunks)
+    //         const snippet = `${id}: ${infer ? `\${1:${infer}}` : ''}`
+    //         return Completion.newInstance({
+    //             preview: md`Insert \`${snippet}\`.`,
+    //             target: rangeBefore(ctx.cursor, id.length + ' '.length),
+    //             snippet,
+    //         })
+    //     },
+    // },
+    // todo: disabled, since it rewrites ordinary code
+    // - `isPart` must stay bound to its `IdRule`
+    // - must match in `binding` and `constBinding`, since `assignment` begins after the name
+    // - needs a trigger, since the empty one consumes whichever key comes next
+    // {
+    //     docs: md`
+    //         Formats identifier chunks and begins an assignment.
+    //
+    //         \`const one two three \` → \`const ONE_TWO_THREE = \`
+    //
+    //         **Constraints:**
+    //
+    //         - Nearest scope is \`assignment\`
+    //     `,
+    //     minLookbehind: 1,
+    //     trigger: '',
+    //     resolver(ctx) {
+    //         if (!ctx.isNearestScope('assignment')) {
+    //             return undefined
+    //         }
+    //         const tape = ctx.left().reversed()
+    //         const { language } = ctx.docInfo.langInfo
+    //         const { tokens } = ctx.docInfo
+    //         const chunks = tape.consumeChunks(language.idRule.isPart).map(reverse)
+    //         if (chunks.length === 0) {
+    //             return undefined
+    //         }
+    //         let id: string
+    //         const marker = tokens[ctx.nearestScope!.markerTokenPos].tag
+    //         if (
+    //             marker === language.tagForKind('CONST') ||
+    //             marker === language.tagForKind('STATIC')
+    //         ) {
+    //             id = toScreamCase(chunks)
+    //         } else {
+    //             id = toSnakeCase(chunks)
+    //         }
+    //         const snippet = `${id} = `
+    //         return Completion.newInstance({
+    //             preview: md`Insert \`${snippet}\`.`,
+    //             target: rangeBefore(ctx.cursor, tape.pos),
+    //             snippet,
+    //         })
+    //     },
+    // },
+    // todo: disabled, since it rewrites ordinary code
+    // - `isPart` must stay bound to its `IdRule`
+    // - must match in `binding` and `constBinding`, since `assignment` begins after the name
+    // - the documentation and the snippet disagree: one adds a type, the other a value
+    // {
+    //     docs: md`
+    //         Begins a type annotation.
+    //
+    //         \`let this_my_var = 2 \` → \`let this_my_var: /* stop here */ = 2\`
+    //
+    //         **Constraints:**
+    //
+    //         - Nearest scope is \`assignment\`
+    //     `,
+    //     minLookbehind: 1,
+    //     trigger: ' ',
+    //     resolver(ctx) {
+    //         if (!ctx.isNearestScope('assignment')) {
+    //             return undefined
+    //         }
+    //         const tape = ctx.left().reversed()
+    //         const { language } = ctx.docInfo.langInfo
+    //         const { tokens } = ctx.docInfo
+    //         const chunks = tape.consumeChunks(language.idRule.isPart).map(reverse)
+    //         if (chunks.length === 0 || chunks.at(-1)!.toLowerCase() !== 'is') {
+    //             return undefined
+    //         }
+    //         chunks.length -= 1 // remove `is`
+    //         let id: string
+    //         const marker = tokens[ctx.nearestScope!.markerTokenPos].tag
+    //         if (marker === language.tagForKind('CONST')) {
+    //             id = toScreamCase(chunks)
+    //         } else {
+    //             id = toSnakeCase(chunks)
+    //         }
+    //         return Completion.newInstance({
+    //             preview: md`Insert \`${id} = \`.`,
+    //             target: rangeBefore(ctx.cursor, tape.pos),
+    //             snippet: id + ' = ',
+    //         })
+    //     },
+    // },
     // {
     //     docs: md``,
     //     minLookbehind: 1,
@@ -563,13 +571,13 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
 
             **Constraints:**
 
-            - Nearest scope is \`fn\` or in top-level scope
+            - Nearest scope is \`fn\` or \`declMacro\`, or in top-level scope
             - Only word in line
         `,
         minLookbehind: 'l'.length,
         trigger: ' ',
         resolver(ctx) {
-            if (!ctx.isNearestScope('fn') && ctx.nearestScope) {
+            if (!ctx.isNearestScope(['fn', 'declMacro']) && ctx.nearestScope) {
                 return undefined
             }
             const tape = ctx.left()
@@ -590,53 +598,56 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
             })
         },
     },
-    {
-        docs: md`
-            Inserts an \`else\` block or \`else if\` block after the enclosing \`if\` statement.
-
-            ~~~
-            if {
-                ...
-                elif//← press trigger to expand!
-            }
-            ~~~
-
-            →
-
-            ~~~
-            if {
-                ...
-            } else if {
-                //← stop here
-            }
-            ~~~
-
-            **Basic forms:** \`else\`, \`elif\`
-
-            **Constraints:**
-
-            - In an if-statement
-            - \`if\` keyword not farther than \`MAX_LINE_SEEK\` lines away
-        `,
-        minLookbehind: 4,
-        trigger: ' ',
-        resolver(ctx) {
-            const tape = ctx.left().reversed()
-            const includeIf = tape.isAt('file')
-            if (!includeIf && !tape.isAt('esle')) {
-                return undefined
-            }
-            //todo
-            return Completion.newInstance({
-                preview: md`
-Insert \`else\` block after current \`if\` block, then move there.
-                `,
-                target: rangeBefore(ctx.cursor), //todo include previous newline as well
-                insertAt: after(ctx.cursor),
-                snippet: includeIf ? ' else if {\n$0\n}' : ' else {\n$0\n}',
-            })
-        },
-    },
+    // todo: disabled, since it rewrites ordinary code
+    // - must only match a whole word that is first in its line
+    // - must find the enclosing `if`, and insert after its block instead of replacing the line
+    // {
+    //     docs: md`
+    //         Inserts an \`else\` block or \`else if\` block after the enclosing \`if\` statement.
+    //
+    //         ~~~
+    //         if {
+    //             ...
+    //             elif//← press trigger to expand!
+    //         }
+    //         ~~~
+    //
+    //         →
+    //
+    //         ~~~
+    //         if {
+    //             ...
+    //         } else if {
+    //             //← stop here
+    //         }
+    //         ~~~
+    //
+    //         **Basic forms:** \`else\`, \`elif\`
+    //
+    //         **Constraints:**
+    //
+    //         - In an if-statement
+    //         - \`if\` keyword not farther than \`MAX_LINE_SEEK\` lines away
+    //     `,
+    //     minLookbehind: 4,
+    //     trigger: ' ',
+    //     resolver(ctx) {
+    //         const tape = ctx.left().reversed()
+    //         const includeIf = tape.isAt('file')
+    //         if (!includeIf && !tape.isAt('esle')) {
+    //             return undefined
+    //         }
+    //         //todo
+    //         return Completion.newInstance({
+    //             preview: md`
+    // Insert \`else\` block after current \`if\` block, then move there.
+    //             `,
+    //             target: rangeBefore(ctx.cursor), //todo include previous newline as well
+    //             insertAt: after(ctx.cursor),
+    //             snippet: includeIf ? ' else if {\n$0\n}' : ' else {\n$0\n}',
+    //         })
+    //     },
+    // },
     {
         docs: md`
             Inserts a top-level element marker.
@@ -711,32 +722,31 @@ Insert \`else\` block after current \`if\` block, then move there.
 
             **Constraints:**
 
-            - \`fn\` scope
+            - Directly after a type or expression
         `,
         minLookbehind: '.s'.length,
         trigger: ' ',
         resolver(ctx) {
-            if (!ctx.inScope('fn')) {
-                return undefined
-            }
             const tape = ctx.left().reversed()
             if (!tape.consumeAt('s')) {
                 return undefined
             }
             const flags = tape.consumeFlags(ctx.cursor, {
                 r: '&',
-                m: 'mut ',
                 '-ad': "'{} ",
+                m: 'mut ',
             })
             if (!flags || !tape.consumeAt('.')) {
                 return undefined
             }
-            const { text, tokens } = ctx.docInfo
-            const target = extractRustTargetReversed(text, tokens, ctx.tokenPos)
+            const { text, tokens, context } = ctx.docInfo
+            const targetPos = ctx.tokenBefore(tape)
+            const target = extractRustTargetReversed(text, tokens, targetPos)
             if (target.length === 0) {
                 return undefined
             }
-            let pre = joinValues(flags)
+            const targetBegin = context.pos(tokens[targetPos].end - target.length)
+            let pre = [...flags.values()].map(e => e.expansion).join('')
             if (pre && pre[0] !== '&') {
                 // missing `r` flag, but reference modifier given; assume reference
                 pre = '&' + pre
@@ -745,8 +755,8 @@ Insert \`else\` block after current \`if\` block, then move there.
                 preview: md`
 Wrap as slice type.
                 `,
-                target: rangeBefore(ctx.cursor, target.length + flags.size + '.s'.length),
-                snippet: pre + '[' + target + ']',
+                target: new Range(targetBegin, ctx.cursor),
+                snippet: pre + '[' + target.replace(/[\\$]/g, '\\$&') + ']',
             })
         },
     },
@@ -804,7 +814,7 @@ Insert \`extern "\${1:C}" \`.
                 preview: md`
 Insert \`#[$0]\`.
                 `,
-                target: rangeBefore(ctx.cursor, 'at'.length),
+                target: rangeBefore(ctx.cursor, 'prm'.length),
                 snippet: '#[$0]',
             })
         },
@@ -901,13 +911,13 @@ Insert \`#[inline]\`
 
             **Constraints:**
 
-            - Nearest scope is \`fn\`
+            - Nearest scope is \`fn\` or \`declMacro\`
             - Only word in line
         `,
         minLookbehind: 'p'.length,
         trigger: ' ',
         resolver(ctx) {
-            if (!ctx.isNearestScope('fn')) {
+            if (!ctx.isNearestScope(['fn', 'declMacro'])) {
                 return undefined
             }
             const tape = ctx.left()
@@ -961,35 +971,20 @@ Inserts \`println!("$0")\`.
                 s: 'self',
                 '-ad': "'{} ",
             })
-            if (!flags) {
+            const { idRule } = ctx.docInfo.langInfo.language
+            if (!flags || idRule.isPart(tape.cur() ?? ' ')) {
                 return undefined
             }
-            let expansion = ''
-            if (flags.has('v')) {
-                expansion += flags.get('v')
+            if ((flags.has('-ad') || flags.has('m')) && !flags.has('r')) {
+                return undefined // likely a name, such as `map`
             }
+            const lifetime = flags.get('-ad')?.expansion ?? ''
+            const mut = flags.get('m')?.expansion ?? ''
+            let expansion = flags.get('v')?.expansion ?? ''
             if (flags.has('r')) {
-                let ref = '&'
-                const lifetime = [...flags.values()].find(
-                    sub => sub.expansion[1] >= 'a' && sub.expansion[1] <= 'd',
-                )
-                if (lifetime) {
-                    ref += lifetime
-                }
-                if (flags.has('m')) {
-                    ref += flags.get('m')
-                }
-                expansion += ref
+                expansion += '&' + lifetime + mut
             }
-            if (flags.has('s')) {
-                expansion += flags.get('s')
-            } else {
-                // generic parameter placeholder fallback
-                if (flags.has('v') && !flags.has('r')) {
-                    expansion = flags.get('v') + expansion
-                }
-                expansion += '${1:name}: ${2:Type}'
-            }
+            expansion += flags.get('s')?.expansion ?? '${1:name}: ${2:Type}'
             return Completion.newInstance({
                 preview: md`Insert parameter layout: \`${expansion}\`.`,
                 target: rangeBefore(ctx.cursor, flags.size + 1),

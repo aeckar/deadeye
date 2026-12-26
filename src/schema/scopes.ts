@@ -50,6 +50,24 @@ export function eitherBefore(...pool: readonly UnknownTokenKind[]): ScopePredica
 
 /**
  * Satisfied when none of the given tokens
+ * is the next non-trivial token (not ending in '_COMMENT').
+ */
+export function noneBefore(...pool: readonly UnknownTokenKind[]): ScopePredicate {
+    const matches = eitherBefore(...pool)
+    return (...args) => !matches(...args)
+}
+
+/**
+ * Satisfied when any of the given tokens
+ * is the previous non-trivial token (not ending in '_COMMENT').
+ */
+export function eitherAfter(...pool: readonly UnknownTokenKind[]): ScopePredicate {
+    const excludes = noneAfter(...pool)
+    return (...args) => !excludes(...args)
+}
+
+/**
+ * Satisfied when none of the given tokens
  * is the previous non-trivial token (not ending in '_COMMENT').
  */
 export function noneAfter(...pool: readonly UnknownTokenKind[]): ScopePredicate {
@@ -203,6 +221,9 @@ export type ScopeInfoConfig<ScopeKind extends string> = {
     /** @see {@link ScopeInfo.once} */
     readonly once?: boolean
 
+    /** @see {@link ScopeInfo.opaque} */
+    readonly opaque?: boolean
+
     /** @see {@link ScopeInfo.predicates} */
     readonly require: ScopePredicate[]
 }
@@ -250,6 +271,9 @@ export class ScopeInfo<ScopeKind extends string> {
          */
         readonly once: boolean,
 
+        /** If true, no other scopes are recognized while this scope is open. */
+        readonly opaque: boolean,
+
         /** Closing token kinds, cached for easy access if open by default. */
         readonly closeKinds: readonly Tag[] | undefined,
 
@@ -281,6 +305,7 @@ export class ScopeInfo<ScopeKind extends string> {
             cfg.terminators?.map(e => lang.tagForKind(e)!) ?? [],
             cfg.flatten,
             cfg.once ?? false,
+            cfg.opaque ?? false,
             isOpenByDefault ? boundaries.map(e => e.close) : undefined,
             cfg.require,
         )
@@ -353,13 +378,15 @@ export class ScopeRegistry<ScopeKind extends string> {
         while (!stream.isExhausted()) {
             // Close finished scopes first, so that a scope beginning at the same token
             // (e.g. `closure` after `closureParams`) is not nested inside them and discarded
-            const isUsed = stream.closeFinished()
-            for (const query of this.entries) {
-                if (stream.parse(query)) {
-                    break
+            const used = stream.closeFinished()
+            if (!stream.isOpaque) {
+                for (const query of this.entries) {
+                    if (stream.parse(query)) {
+                        break
+                    }
                 }
             }
-            if (isUsed) {
+            if (used) {
                 stream.adv()
             } else {
                 stream.collect()
@@ -534,6 +561,12 @@ export class ScopeStream<ScopeKind extends string> {
         return this._depth
     }
 
+    /** Whether the nearest scope is open and prevents others from being recognized. */
+    get isOpaque(): boolean {
+        const top = this.unclosed.at(-1)
+        return top !== undefined && top.isOpen && top.query.opaque
+    }
+
     constrainOnce(target: UnclosedScope<ScopeKind> | undefined) {
         if (!target) {
             return
@@ -598,16 +631,16 @@ export class ScopeStream<ScopeKind extends string> {
      * there is a scope at the top of the stack waiting for it.
      * Otherwise (e.g. `a >> b`), the only part is the token itself.
      */
-    private split(): readonly Token[] {
+    private split(): Token[] {
         if (this.isExhausted()) {
             return []
         }
         const tok = this.tokens[this._pos]
         const parts = this.lang.split(tok)
-        const isSplit = parts
+        const canSplit = parts
             ?.filter(e => e.isCloseBracket())
             .every((e, idx) => this.unclosed.at(-1 - idx)?.isOnlyClosedBy(e.tag))
-        return isSplit ? parts! : [tok]
+        return canSplit ? parts! : [tok]
     }
 
     /** Returns true if the current token is the tail. */

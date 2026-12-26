@@ -1,19 +1,21 @@
 import rustLanguage from '@/lang/rust/syntax'
 import {
     either,
+    eitherAfter,
     eitherBefore,
     eitherOpen,
     eitherParent,
     eitherPrimed,
     noneAfter,
+    noneBefore,
     noneOpen,
     noneParent,
     nonePrimed,
     ScopePredicate,
     ScopeRegistry,
 } from '@/schema/scopes'
-import { UnknownTokenKind } from '@/schema/syntax'
-import { CURLIES } from '@/utils/constants'
+import { Token, UnknownTokenKind } from '@/schema/syntax'
+import { BRACS, CURLIES, PARENS } from '@/utils/constants'
 
 /** Excludes pointers (`*const T`) and const generics (`<T, const N: usize>`). */
 const notConstType = noneAfter('ASTERISK', 'OPEN_ANGLE', 'COMMA')
@@ -23,14 +25,42 @@ const notConstType = noneAfter('ASTERISK', 'OPEN_ANGLE', 'COMMA')
  *
  * Tells type parameters apart from type arguments, such as in `struct A(Vec<T>)`.
  */
-function afterNameOf(...items: readonly UnknownTokenKind[]): ScopePredicate {
-    return (tokens, pos) => items.some(e => e === tokens[pos - 2]?.kind)
+function afterNameOf(...pool: readonly UnknownTokenKind[]): ScopePredicate {
+    return (tokens, pos) => pool.some(e => e === tokens[pos - 2]?.kind)
 }
 
 /** Satisfied where the type parameters of an item other than `fn` may begin. */
-const afterImplOrName: ScopePredicate = (tokens, pos, ...rest) =>
-    tokens[pos - 1]?.kind === 'IMPL' ||
-    afterNameOf('STRUCT', 'UNION', 'ENUM', 'TRAIT', 'TYPE')(tokens, pos, ...rest)
+function afterImplOrName(...args: Parameters<ScopePredicate>): boolean {
+    const [tokens, pos] = args
+    return (
+        tokens[pos - 1]?.kind === 'IMPL' ||
+        afterNameOf('STRUCT', 'UNION', 'ENUM', 'TRAIT', 'TYPE')(...args)
+    )
+}
+
+/**
+ * Satisfied at the `#` of a complete attribute.
+ *
+ * Its contents are opaque, so an unfinished one would hide the code after it.
+ */
+function atAttribute(tokens: readonly Token[], pos: number): boolean {
+    let idx = pos + (tokens[pos + 1]?.kind === 'BANG' ? 2 : 1)
+    if (tokens[pos].kind !== 'HASH' || tokens[idx]?.kind !== 'OPEN_BRAC') {
+        return false
+    }
+    let depth = 0
+    for (; idx < tokens.length; ++idx) {
+        if (tokens[idx].kind === 'OPEN_BRAC') {
+            depth += 1
+        } else if (tokens[idx].kind === 'CLOSE_BRAC') {
+            depth -= 1
+        }
+        if (depth === 0) {
+            return true
+        }
+    }
+    return false
+}
 
 /**
  * Completion resolvers must themselves check if in condition,
@@ -53,7 +83,7 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         boundaries: [CURLIES],
     },
     impl: {
-        require: [either('IMPL')],
+        require: [either('IMPL'), noneOpen('returnType', 'fnParams', 'typeAlias')],
         boundaries: [CURLIES],
     },
     mod: {
@@ -112,8 +142,9 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
     },
 
     // Functions & Closures
-    fn: {   // without body: starts at `fn`; with body: starts after `{`
-        require: [either('FN')],
+    fn: {
+        // without body: starts at `fn`; with body: starts after `{`
+        require: [either('FN'), noneBefore('OPEN_PAREN') /* ignores `fn(T) -> U` types */],
         boundaries: [CURLIES],
         terminators: ['SEMICOLON'],
     },
@@ -123,8 +154,12 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         once: true,
     },
     returnType: {
-        require: [either('THIN_ARROW'), eitherPrimed('fn', 'closure'), noneOpen('fnTypeParams')],
-        boundaries: ['OPEN_CURLY', 'SEMICOLON'],
+        require: [
+            either('THIN_ARROW'),
+            eitherPrimed('fn', 'closure'),
+            noneOpen('fnTypeParams', 'fnParams', 'where'),
+        ],
+        boundaries: ['OPEN_CURLY', 'SEMICOLON', 'WHERE'],
         flatten: ['fn'],
         once: true,
     },
@@ -140,7 +175,7 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
     },
     where: {
         require: [either('WHERE'), eitherPrimed('fn')],
-        boundaries: ['OPEN_CURLY'],
+        boundaries: ['OPEN_CURLY', 'SEMICOLON'],
     },
 
     // Variables, Assignments & Struct Literals
@@ -159,7 +194,7 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         once: true,
     },
     constBinding: {
-        require: [either('CONST'), eitherBefore('ID'), notConstType],
+        require: [either('CONST'), eitherBefore('ID', 'META_ID', 'HASH'), notConstType],
         boundaries: ['SEMICOLON'],
     },
     structLiteral: {
@@ -236,18 +271,36 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
     },
 
     // Macros
-    macro: {
+    macroRules: {
         require: [either('MACRO_RULES')],
-        boundaries: [CURLIES],
+        boundaries: [CURLIES, PARENS, BRACS],
     },
     macroArm: {
-        require: [either('FAT_ARROW'), eitherOpen('macro')],
-        boundaries: [CURLIES],
+        require: [either('FAT_ARROW'), eitherParent('macroRules')],
+        boundaries: [CURLIES, PARENS, BRACS],
         terminators: ['SEMICOLON'],
     },
     macroArmParams: {
-        require: [either('OPEN_PAREN'), eitherOpen('macro')],
-        boundaries: ['CLOSE_PAREN'],
+        require: [
+            either('OPEN_PAREN', 'OPEN_BRAC', 'OPEN_CURLY'),
+            eitherParent('macroRules'),
+            eitherOpen('macroRules'), // ignores the bracket that opens `macroRules`
+        ],
+        boundaries: ['CLOSE_PAREN', 'CLOSE_BRAC', 'CLOSE_CURLY'],
+    },
+    declMacro: {
+        // also matches function-like procedural macros, since their calls look the same
+        require: [
+            either('BANG'),
+            eitherAfter('ID', 'META_ID'),
+            eitherBefore('OPEN_PAREN', 'OPEN_BRAC', 'OPEN_CURLY'),
+        ],
+        boundaries: [CURLIES, PARENS, BRACS],
+    },
+    procMacro: {
+        require: [atAttribute],
+        boundaries: [BRACS],
+        opaque: true,
     },
 })
 

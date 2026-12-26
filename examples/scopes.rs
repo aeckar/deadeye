@@ -207,6 +207,55 @@ macro_rules! square {
     };
 }
 
+macro_rules! getters {
+    ($($name:ident => $type:ty),*) => {
+        $(fn $name(a: $type) -> $type { a })*
+    };
+    [$x:expr] => ( ($x) );
+}
+
+fn macro_calls(role: Role) -> Vec<u32> {
+    if matches!(role, Role::Guest { .. }) {
+        return vec![1, 2];
+    }
+    getters! { first => u8, second => u16 }
+    vec![square!(3)]
+}
+
+// ---- 19. Attributes ----
+
+#[derive(Debug, Clone)]
+struct Tagged {
+    #[cfg(any(unix, windows))]
+    id: u32,
+}
+
+#[inline]
+#[must_use = "contents of an attribute have no other scopes"]
+fn attributes(#[allow(unused)] a: u32) -> u32 {
+    a
+}
+
+// ---- 20. Function types ----
+
+fn function_types(a: fn(u32) -> u32, b: u32) -> fn(u32) -> u32 {
+    let c: fn(u32) -> u32 = a;
+    c
+}
+
+fn impl_types(a: impl Fn(u32) -> u32) -> impl Fn(u32) -> u32 {
+    a
+}
+
+fn where_types<F>(a: F) -> u32
+where
+    F: Fn(u32) -> u32,
+{
+    a(1)
+}
+
+// ---- 21. Entry point ----
+
 fn main() {
     println!("{}", square!(3));
 }

@@ -4,7 +4,7 @@ import * as path from 'path'
 
 /**
  * Mocha test runner.
- * 
+ *
  * Mocha is preferred over Vitest for being an unbundled testing framework that may
  * work better with VS Code Extension Host.
  */

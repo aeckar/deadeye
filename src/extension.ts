@@ -1,7 +1,7 @@
 //! Extension entry point.
 import { ExtensionContext, window } from 'vscode'
 
-import  log  from '@/logger'
+import log from '@/logger'
 import IntervalTreeService from '@/services/interval_tree_service'
 import LanguageInfoService from '@/services/language_info_service'
 import ScopeBreadcrumbsService from '@/services/scope_breadcrumbs_service'

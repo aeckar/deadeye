@@ -37,6 +37,21 @@ export const { openClosureParams, closeClosureParams } = (() => {
         'STATIC',
     ]
 
+    return {
+        openClosureParams(tape: Tape, tokens: readonly Token[]): string {
+            if (!tape.isAt('|') || !expectsExpr(tokens) || isInParams(tokens)) {
+                return ''
+            }
+            return tape.consumeAt('|')
+        },
+        closeClosureParams(tape: Tape, tokens: readonly Token[]): string {
+            if (!tape.isAt('|') || !isInParams(tokens)) {
+                return ''
+            }
+            return tape.consumeAt('|')
+        },
+    }
+
     function expectsExpr(tokens: readonly Token[]): boolean {
         let idx = tokens.length - 1
         while (idx >= 0 && (TRIVIA as readonly string[]).includes(tokens[idx].kind)) {
@@ -56,21 +71,6 @@ export const { openClosureParams, closeClosureParams } = (() => {
             }
         }
         return false
-    }
-
-    return {
-        openClosureParams(tape: Tape, tokens: readonly Token[]): string {
-            if (!tape.isAt('|') || !expectsExpr(tokens) || isInParams(tokens)) {
-                return ''
-            }
-            return tape.consumeAt('|')
-        },
-        closeClosureParams(tape: Tape, tokens: readonly Token[]): string {
-            if (!tape.isAt('|') || !isInParams(tokens)) {
-                return ''
-            }
-            return tape.consumeAt('|')
-        },
     }
 })()
 
@@ -187,7 +187,9 @@ export const rustLanguage = Syntax.newInstance({
         FLOAT: /[0-9][0-9_]*\.[0-9][0-9_]*(?:[eE][-+]?[0-9_]+)?(?:f(?:16|32|64|128))?|[0-9][0-9_]*[eE][-+]?[0-9_]+(?:f(?:16|32|64|128))?/y,
         LIFETIME: /'[a-zA-Z_][a-zA-Z0-9_]*(?!')/y,
         RAW_IDENT: /r#[a-zA-Z_][a-zA-Z0-9_]*/y,
-        DOLLAR: '$',
+        META_ID: /\$(?!crate\b)[a-zA-Z_][a-zA-Z0-9_]*/y, // `$type` is not a keyword
+        DOLLAR: /\$/y, // strings are matched first, so must be a pattern to come after `META_ID`
+        HASH: '#',
         LINE_COMMENT: /\/\/.*/y,
         // Patterns safely bypass escaped interior quotes, \" and \'
         STRING: /"(?:[^"\\]|\\[\s\S])*"/y,

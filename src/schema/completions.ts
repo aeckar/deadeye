@@ -260,17 +260,14 @@ export class CompletionContext<ScopeKind extends string> {
     /** All scopes found at the cursor, ordered from farthest to nearest. */
     private readonly scopesAtCursor: readonly Scope<ScopeKind>[]
 
-    readonly tokenPos: number
-
     private constructor(
-        document: TextDocument,
+        private readonly document: TextDocument,
         protected readonly keyIn: string,
         readonly cursor: Position,
         readonly docInfo: DocumentInfo<ScopeKind>,
     ) {
-        const offset = document.offsetAt(this.cursor)
-        this.scopesAtCursor = this.docInfo.selectScopes(offset)
-        this.tokenPos = Token.findNearest(this.docInfo.tokens, offset, 'right')
+        const keyPos = this.cursor.translate(0, -this.keyIn.length) // not in the document yet
+        this.scopesAtCursor = this.docInfo.selectScopes(document.offsetAt(keyPos))
         this._line = this.newLineBuffer() // initialize last
     }
 
@@ -296,11 +293,12 @@ export class CompletionContext<ScopeKind extends string> {
     }
 
     private newLineBuffer(): Tape {
-        const { document, langInfo } = this.docInfo
+        const { text } = this.document.lineAt(this.cursor.line)
+        const keyPos = this.cursor.character - this.keyIn.length
         return Tape.over(
-            document.lineAt(this.cursor.line).text + this.keyIn,
+            text.slice(0, keyPos) + this.keyIn + text.slice(keyPos),
             0,
-            langInfo.language.idRule,
+            this.docInfo.langInfo.language.idRule,
         )
     }
 
@@ -315,13 +313,28 @@ export class CompletionContext<ScopeKind extends string> {
     }
 
     /**
+     * Returns the index of the token ending directly before the characters consumed by the tape,
+     * or -1 if there is none.
+     *
+     * The key-in is not part of any token yet, so it must have been consumed.
+     *
+     * @param tape The reverse of {@link left}.
+     */
+    tokenBefore(tape: Tape): number {
+        const { tokens } = this.docInfo
+        const offset = this.document.offsetAt(this.cursor.translate(0, -tape.pos))
+        const idx = Token.findNearest(tokens, offset, 'left')
+        return tokens[idx]?.end === offset ? idx : -1
+    }
+
+    /**
      * Performing a check using this function is faster than declaring a scope selector.
      *
      * Pass an array to check if any pass the test.
      */
     inScope(kind: ScopeKind | readonly ScopeKind[]): boolean {
         if (typeof kind !== 'string') {
-            return kind.some(this.inScope)
+            return kind.some(e => this.inScope(e))
         }
         return this.scopesAtCursor.find(e => e.kind === kind) !== undefined
     }

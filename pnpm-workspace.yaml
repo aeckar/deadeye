@@ -1,9 +1,9 @@
 packages:
-  # Include all packages in subdirectories
-  - 'packages/*'
-  # Exclude documentation or specific folders if needed
-  - '!**/test/**'
+    # Include all packages in subdirectories
+    - 'packages/*'
+    # Exclude documentation or specific folders if needed
+    - '!**/test/**'
 allowBuilds:
-  unrs-resolver: true
+    unrs-resolver: true
 patchedDependencies:
-  eslint-plugin-import-typescript@0.0.4: patches/eslint-plugin-import-typescript@0.0.4.patch
+    eslint-plugin-import-typescript@0.0.4: patches/eslint-plugin-import-typescript@0.0.4.patch

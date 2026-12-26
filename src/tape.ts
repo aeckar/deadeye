@@ -85,7 +85,7 @@ export default class Tape {
 
     /** Returns a new instance over the original string up to the position of the cursor. */
     before(cursor: Position): Tape {
-        return this.slice(0, cursor.character + 1)
+        return this.slice(0, cursor.character)
     }
 
     /**
@@ -108,7 +108,7 @@ export default class Tape {
      * @see {@link pinReversed}
      */
     reversed(): Tape {
-        return new Tape(reverse(this.raw), this.raw.length - this.pos, true, this.idRule)
+        return new Tape(reverse(this.raw), 0, true, this.idRule)
     }
 
     /**
@@ -337,8 +337,9 @@ export default class Tape {
      * Consumes a string of flag characters from the current position according to the given
      * flag-expansion pairs.
      *
-     * If more than one flag is matched, the returned array is ordered according to
-     * how they were given. If a flag appears more than once, `undefined` is returned.
+     * If more than one flag is matched, the returned map is ordered according to
+     * how they were given. If there are no flags, the map is empty.
+     * If a flag appears more than once, `undefined` is returned.
      *
      * Flags can be given as either a single character or two characters followed by `-`,
      * in which case any character with a code point between the given ones is matched.
@@ -370,6 +371,9 @@ export default class Tape {
                     found = true
                 }
                 if (found) {
+                    if (expansions.some(([i]) => i === idx)) {
+                        return undefined
+                    }
                     const charPos = cursor.translate(0, -(this.pos + 1))
                     const range = new Range(charPos, charPos.translate(0, 1))
                     this.adv()
@@ -382,11 +386,7 @@ export default class Tape {
                 }
             }
             if (!found) {
-                if (expansions.length !== 0) {
-                    break
-                } else {
-                    return undefined
-                }
+                break
             }
         }
         return new Map(

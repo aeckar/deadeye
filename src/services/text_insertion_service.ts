@@ -1,9 +1,7 @@
 import log from '@/logger'
 import { Completion, CompletionContext, CompletionStrategy } from '@/schema/completions'
-import { Token } from '@/schema/syntax'
 import DocumentInfoService from '@/services/document_info_service'
 import LanguageInfoService from '@/services/language_info_service'
-import { CLOSE_BRACKETS } from '@/utils/constants'
 import {
     commands,
     ExtensionContext,
@@ -24,6 +22,9 @@ import {
 class TextInsertionService {
     private static isActive = false
     private static _strategy?: CompletionStrategy
+
+    /** Resolves once every key typed so far has been handled. */
+    private static lastKey: Promise<void> = Promise.resolve()
 
     private static targetDecoration = window.createTextEditorDecorationType({
         borderColor: new ThemeColor('editorInfo.foreground'),
@@ -53,31 +54,14 @@ class TextInsertionService {
             //
             // Prefer low-level command to `onDidChangeActiveTextEditor` listener
             // for optimal recognition of fast keystroke combos.
-            commands.registerCommand('type', async args => {
-                const editor = window.activeTextEditor
-                if (!editor) {
-                    return
-                }
-                const keyIn = (args.text as string).replace(/^ +$/g, '') || ' '
-                if (keyIn.length > 1) {
-                    // bulk insertion, usually paste
-                    editor.edit(editBuilder => {
-                        editBuilder.insert(editor.selection.active, keyIn)
-                    })
-                    return
-                }
-                const strategy = this._strategy
-                const trigger = strategy?.trigger
-                if (strategy && (trigger === '' || trigger === keyIn)) {
-                    this.runCompletion(editor, strategy.completion)
-                    this._strategy = undefined
-                    return
-                }
-                const updated = this.updateStrategy(editor, keyIn)
-                await this.insertText(editor, keyIn)
-                if (updated) {
-                    editor.setDecorations(this.targetDecoration, [this.strategy.completion.target])
-                }
+            //
+            // Keys are handled one at a time, since the document and selection
+            // are outdated until the previous key has been inserted.
+            commands.registerCommand('type', (args: { text: string }) => {
+                this.lastKey = this.lastKey
+                    .then(() => this.handleKey(args))
+                    .catch(e => log.error(`Exception while typing: ${e}`))
+                return this.lastKey
             }),
             languages.registerHoverProvider('*', {
                 provideHover(_, position) {
@@ -92,54 +76,30 @@ class TextInsertionService {
         )
     }
 
-    static async insertText(editor: TextEditor, keyIn: string) {
-        const { document } = editor
-        const tok = LanguageInfoService.get(document.languageId)?.openBrackets.tokenize(keyIn).at(0)
-        if (!tok || !tok.isOpenBracket()) {
-            await insertRawText()
+    private static async handleKey(args: { text: string }): Promise<void> {
+        const editor = window.activeTextEditor
+        if (!editor) {
             return
         }
-        const docInfo = DocumentInfoService.get(document)
-        if (!docInfo) {
-            // avoid expensive offset resolution
-            await insertRawText()
-            return
+        const keyIn = args.text
+        const strategy = this._strategy
+        const trigger = strategy?.trigger
+        if (strategy && (trigger === '' || trigger === keyIn)) {
+            this._strategy = undefined
+            // the cursor may not move, so do not rely on `cancelCompletion`
+            editor.setDecorations(this.targetDecoration, [])
+            if (await this.runCompletion(editor, strategy.completion)) {
+                return
+            }
+            log.warn('Completion could not be applied; inserting its trigger instead')
         }
-        let offset = document.offsetAt(editor.selection.active)
-        const nearestScope = docInfo.selectScopes(offset).at(-1)
-        if (!nearestScope) {
-            await insertRawText()
-            return
-        }
-        const { tokens } = docInfo
-        const scopeTokens: Token[] = []
-        let idx = Token.findNearest(tokens, offset, 'right')
-        if (idx === -1) {
-            await insertRawText()
-            return
-        }
-        while (idx < tokens.length && offset < nearestScope.end) {
-            scopeTokens.push(tokens[idx])
-            offset += tokens[idx].length
-            idx += 1
-        }
-        if (tok.findCloseBracket(scopeTokens)) {
-            await insertRawText()
-            return
-        }
-        await editor.edit(editBuilder => {
-            editBuilder.insert(
-                editor.selection.active,
-                keyIn + document.getText(editor.selection) + CLOSE_BRACKETS[keyIn[0]],
-            )
-        })
-        const pos = editor.selection.active.translate(0, -1)
-        editor.selection = new Selection(pos, pos)
-
-        async function insertRawText() {
-            await editor.edit(editBuilder => {
-                editBuilder.insert(editor.selection.active, keyIn)
-            })
+        const canComplete =
+            keyIn.length === 1 && editor.selections.length === 1 && editor.selection.isEmpty
+        const updated = canComplete && this.updateStrategy(editor, keyIn)
+        // replaces selections, closes brackets, and supports multiple cursors
+        await commands.executeCommand('default:type', args)
+        if (updated && this._strategy) {
+            editor.setDecorations(this.targetDecoration, [this._strategy.completion.target])
         }
     }
 
@@ -191,12 +151,14 @@ class TextInsertionService {
         return false
     }
 
-    static async runCompletion(editor: TextEditor, completion: Completion) {
-        await editor.insertSnippet(new SnippetString(completion.snippet), completion.target)
-        if (!completion.endCursorPos) {
-            return
+    /** Returns true if the completion was applied. */
+    static async runCompletion(editor: TextEditor, completion: Completion): Promise<boolean> {
+        const snippet = new SnippetString(completion.snippet)
+        const applied = await editor.insertSnippet(snippet, completion.target)
+        if (applied && completion.endCursorPos) {
+            editor.selection = new Selection(completion.endCursorPos, completion.endCursorPos)
         }
-        editor.selection = new Selection(completion.endCursorPos, completion.endCursorPos)
+        return applied
     }
 
     static cancelCompletion(editor: TextEditor) {
