@@ -21,13 +21,8 @@ export type ScopePredicate = (
     info: ScopeInfo<UnknownScopeKind>,
 ) => boolean
 
-/** Satisfied when the given token is the current one being pointed to. */
-export function at(kind: UnknownTokenKind): ScopePredicate {
-    return anyAt(kind)
-}
-
 /** Satisfied when any of the given tokens are the current one being pointed to. */
-export function anyAt(...pool: readonly UnknownTokenKind[]): ScopePredicate {
+export function either(...pool: readonly UnknownTokenKind[]): ScopePredicate {
     return (_, __, stream) => {
         const cur = stream.cur()
         return cur !== undefined && pool.includes(cur.kind)
@@ -35,18 +30,10 @@ export function anyAt(...pool: readonly UnknownTokenKind[]): ScopePredicate {
 }
 
 /**
- * Satisfied when the given token
- * is the next non-trivial token (not ending in '_COMMENT').
- */
-export function before(kind: UnknownTokenKind): ScopePredicate {
-    return anyBefore(kind)
-}
-
-/**
  * Satisfied when any of the given tokens
  * is the next non-trivial token (not ending in '_COMMENT').
  */
-export function anyBefore(...pool: readonly UnknownTokenKind[]): ScopePredicate {
+export function eitherBefore(...pool: readonly UnknownTokenKind[]): ScopePredicate {
     return (tokens, pos) => {
         let idx = pos + 1
         while (idx < tokens.length) {
@@ -61,13 +48,8 @@ export function anyBefore(...pool: readonly UnknownTokenKind[]): ScopePredicate 
     }
 }
 
-/** Satisfied when the given scope is primed. */
-export function primed(kind: UnknownScopeKind): ScopePredicate {
-    return anyPrimed(kind)
-}
-
 /** Satisfied when any one of the given scopes is primed. */
-export function anyPrimed(...pool: readonly UnknownScopeKind[]): ScopePredicate {
+export function eitherPrimed(...pool: readonly UnknownScopeKind[]): ScopePredicate {
     return (_, __, stream, info) => {
         const target = stream.unclosed.find(u => !u.isOpen && pool.some(p => p === u.query.kind))
         const result =
@@ -87,13 +69,8 @@ export function nonePrimed(...scopes: readonly UnknownScopeKind[]): ScopePredica
     }
 }
 
-/** Satisfied when the given scope is open. */
-export function open(kind: UnknownScopeKind): ScopePredicate {
-    return anyOpen(kind)
-}
-
 /** Satisfied when any one of the given scopes is open. */
-export function anyOpen(...pool: readonly UnknownScopeKind[]): ScopePredicate {
+export function eitherOpen(...pool: readonly UnknownScopeKind[]): ScopePredicate {
     return (_, __, stream, info) => {
         const target = stream.unclosed.find(u => u.isOpen && pool.some(p => p === u.query.kind))
         const result =
@@ -114,20 +91,11 @@ export function noneOpen(...scopes: readonly UnknownScopeKind[]): ScopePredicate
 }
 
 /**
- * Satisfied when the given scope is the most previous unclosed scope.
- *
- * A scope of `'*'` signifies top-level.
- */
-export function parent(kind: UnknownScopeKind): ScopePredicate {
-    return anyParent(kind)
-}
-
-/**
  * Satisfied when any of the given scopes is the most previous unclosed scope.
  *
  * A scope of `'*'` signifies top-level.
  */
-export function anyParent(...pool: readonly UnknownScopeKind[]): ScopePredicate {
+export function eitherParent(...pool: readonly UnknownScopeKind[]): ScopePredicate {
     return (_, __, stream, info) => {
         const top = stream.unclosed.at(-1)
         if (!top) {
@@ -144,7 +112,7 @@ export function anyParent(...pool: readonly UnknownScopeKind[]): ScopePredicate 
 export function noneParent(...scopes: readonly UnknownScopeKind[]): ScopePredicate {
     return (_, __, stream) => {
         const top = stream.unclosed.at(-1)
-        return top !== undefined && !scopes.some(e => e === top.query.kind)
+        return (top !== undefined && !scopes.some(e => e === top.query.kind)) || top === undefined
     }
 }
 
@@ -256,7 +224,7 @@ export class ScopeInfo<ScopeKind extends string> {
         readonly flatten: readonly ScopeKind[] | undefined,
 
         /**
-         * If true, a scope dependency (e.g. `open`, `primed`, `parent` predicates)
+         * If true, a scope dependency (e.g. `eitherOpen`, `eitherPrimed`, `eitherParent` predicates)
          * can only be used to recognize this scope once for a given instance of that scope.
          */
         readonly once: boolean,

@@ -1,17 +1,13 @@
 import rustLanguage from '@/lang/rust/syntax'
 import {
-    anyAt,
-    anyOpen,
-    anyParent,
-    anyPrimed,
-    at,
-    before,
+    either,
+    eitherBefore,
+    eitherOpen,
+    eitherParent,
+    eitherPrimed,
     noneOpen,
     noneParent,
     nonePrimed,
-    open,
-    parent,
-    primed,
     ScopeRegistry,
 } from '@/schema/scopes'
 import { ANGLES, CURLIES } from '@/utils/constants'
@@ -23,55 +19,55 @@ import { ANGLES, CURLIES } from '@/utils/constants'
 export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
     // Item Declarations
     struct: {
-        require: [anyAt('STRUCT', 'UNION')],
+        require: [either('STRUCT', 'UNION')],
         boundaries: [CURLIES],
     },
     enum: {
-        require: [at('ENUM')],
+        require: [either('ENUM')],
         boundaries: [CURLIES],
         terminators: ['SEMICOLON'],
     },
     trait: {
-        require: [at('TRAIT')],
+        require: [either('TRAIT')],
         boundaries: [CURLIES],
     },
     impl: {
-        require: [at('IMPL')],
+        require: [either('IMPL')],
         boundaries: [CURLIES],
     },
     mod: {
-        require: [at('MOD')],
+        require: [either('MOD')],
         boundaries: [CURLIES],
         terminators: ['SEMICOLON'],
     },
     externBlock: {
-        require: [at('EXTERN')],
+        require: [either('EXTERN')],
         boundaries: [CURLIES],
         flatten: ['fn'],
     },
 
     // Generics & Type Annotations
     typeParams: {
-        require: [at('PATH_SEP'), anyPrimed('struct', 'impl', 'trait', 'type', 'enum')],
+        require: [either('PATH_SEP'), eitherPrimed('struct', 'impl', 'trait', 'type', 'enum')],
         boundaries: [ANGLES],
         once: true,
     },
     fnTypeParams: {
-        require: [at('OPEN_ANGLE'), primed('fn'), noneOpen('fnParams')],
+        require: [either('OPEN_ANGLE'), eitherPrimed('fn'), noneOpen('fnParams')],
         boundaries: ['CLOSE_ANGLE'],
     },
     typeArgs: {
-        require: [at('OPEN_ANGLE'), anyParent('typeAnno', 'typeArgs', 'fnTypeArgs')],
+        require: [either('OPEN_ANGLE'), eitherParent('typeAnno', 'typeArgs', 'fnTypeArgs')],
         boundaries: ['CLOSE_ANGLE'],
     },
     fnTypeArgs: {
-        require: [at('TURBOFISH'), open('fn')],
+        require: [either('TURBOFISH'), eitherOpen('fn')],
         boundaries: ['CLOSE_ANGLE'],
     },
     typeAnno: {
         require: [
-            at('COLON'),
-            anyOpen('binding', 'fnParams', 'struct', 'enumEntryStruct'),
+            either('COLON'),
+            eitherOpen('binding', 'fnParams', 'struct', 'enumEntryStruct'),
             noneParent('structLiteral'), // matched by `structAssignment`
         ],
         boundaries: ['CLOSE_PAREN', 'CLOSE_CURLY', 'CLOSE_ANGLE', 'COMMA', 'EQUALS', 'SEMICOLON'],
@@ -79,131 +75,139 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
 
     // Functions & Closures
     fn: {
-        require: [at('FN')],
+        require: [either('FN')],
         boundaries: [CURLIES],
         terminators: ['SEMICOLON'],
     },
     fnParams: {
-        require: [at('OPEN_PAREN'), primed('fn')],
+        require: [either('OPEN_PAREN'), eitherPrimed('fn')],
         boundaries: ['CLOSE_PAREN'],
         once: true,
     },
     returnType: {
-        require: [at('THIN_ARROW'), primed('fn')],
+        require: [either('THIN_ARROW'), eitherPrimed('fn')],
         boundaries: ['OPEN_CURLY', 'SEMICOLON'],
         flatten: ['fn'],
         once: true,
     },
     closure: {
-        require: [at('CLOSE_CLOSURE_PARAMS')],
+        require: [either('CLOSE_CLOSURE_PARAMS')],
         boundaries: [CURLIES],
         terminators: ['SEMICOLON', 'COMMA', 'CLOSE_CURLY', 'CLOSE_PAREN', 'CLOSE_BRAC'],
     },
     closureParams: {
-        require: [at('OPEN_CLOSURE_PARAMS')],
+        require: [either('OPEN_CLOSURE_PARAMS')],
         boundaries: ['CLOSE_CLOSURE_PARAMS'],
         once: true,
     },
     where: {
-        require: [at('WHERE'), primed('fn')],
+        require: [either('WHERE'), eitherPrimed('fn')],
         boundaries: ['OPEN_CURLY'],
     },
 
     // Variables, Assignments & Struct Literals
     typeAlias: {
-        require: [at('TYPE')],
+        require: [either('TYPE')],
         boundaries: ['SEMICOLON'],
     },
     binding: {
-        require: [anyAt('LET', 'STATIC')],
+        require: [either('LET', 'STATIC')],
         boundaries: ['SEMICOLON', 'OPEN_CURLY' /* ignores `structLiteral` patterns */],
     },
     assignment: {
-        require: [at('EQUALS'), open('binding')],
+        require: [either('EQUALS'), eitherOpen('binding')],
         boundaries: ['SEMICOLON', 'OPEN_CURLY'],
         flatten: ['binding'],
         once: true,
     },
     constBinding: {
-        require: [at('CONST'), before('ID')],
+        require: [either('CONST'), eitherBefore('ID')],
         boundaries: ['SEMICOLON'],
     },
     structLiteral: {
         require: [
-            at('ID'),
-            before('OPEN_CURLY'),
-            anyOpen('assignment', 'fn'),
-            nonePrimed('conditional', 'loop', 'match'),
+            either('ID', 'SELF_TY'),
+            eitherBefore('OPEN_CURLY'),
+            eitherOpen('assignment', 'fn'),
+            nonePrimed('conditional', 'loop', 'whileLoop', 'forLoop', 'match'),
             noneOpen('returnType'),
         ],
         boundaries: [CURLIES],
     },
     structAssignment: {
-        require: [at('COLON'), parent('structLiteral')],
+        require: [either('COLON'), eitherParent('structLiteral')],
         boundaries: ['COMMA', 'CLOSE_CURLY'],
     },
 
     // Control Flow & Pattern Matching
     conditional: {
-        require: [at('IF')],
+        require: [either('IF')],
         boundaries: [CURLIES],
     },
     else: {
-        require: [at('ELSE')],
+        require: [either('ELSE')],
         boundaries: [CURLIES /* safe for let-else */],
         flatten: ['conditional'],
     },
     loop: {
-        require: [anyAt('LOOP', 'FOR', 'WHILE')],
+        require: [either('LOOP')],
+        boundaries: [CURLIES],
+    },
+    whileLoop: {
+        require: [either('WHILE')],
+        boundaries: [CURLIES],
+    },
+    forLoop: {
+        require: [either('FOR'), nonePrimed('impl')],
         boundaries: [CURLIES],
     },
     match: {
-        require: [at('MATCH')],
+        require: [either('MATCH')],
         boundaries: [CURLIES],
     },
     matchArm: {
-        require: [at('FAT_ARROW'), open('match')],
+        require: [either('FAT_ARROW'), eitherOpen('match')],
         boundaries: [CURLIES],
         terminators: ['COMMA'],
     },
 
     // Blocks & Miscellaneous Contexts
     asyncBlock: {
-        require: [at('ASYNC')],
+        require: [either('ASYNC')],
         boundaries: [CURLIES],
         flatten: ['fn'],
     },
     constBlock: {
-        require: [at('CONST')],
+        require: [either('CONST')],
         boundaries: [CURLIES],
         flatten: ['fn'],
     },
     enumEntryStruct: {
-        require: [at('OPEN_CURLY'), open('enum')],
+        require: [either('OPEN_CURLY'), eitherOpen('enum')],
         boundaries: ['CLOSE_CURLY'],
     },
     unsafeBlock: {
-        require: [at('UNSAFE')],
+        require: [either('UNSAFE')],
         boundaries: [CURLIES],
         flatten: ['fn'],
     },
     useImport: {
-        require: [at('USE')],
+        require: [either('USE')],
         boundaries: ['SEMICOLON'],
     },
 
     // Macros
     macro: {
-        require: [at('MACRO_RULES')],
+        require: [either('MACRO_RULES')],
         boundaries: [CURLIES],
     },
     macroArm: {
-        require: [at('FAT_ARROW'), open('macro')],
+        require: [either('FAT_ARROW'), eitherOpen('macro')],
         boundaries: [CURLIES],
         terminators: ['SEMICOLON'],
     },
     macroArmParams: {
-        require: [at('OPEN_PAREN'), open('macro')],
+        require: [either('OPEN_PAREN'), eitherOpen('macro')],
         boundaries: ['CLOSE_PAREN'],
     },
 })
