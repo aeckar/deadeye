@@ -261,6 +261,18 @@ suite('Rust Completions', () => {
         ])
     })
 
+    test('names of types and modules begin a body', () => {
+        check([
+            ['struct my type |', 'struct MyType {\n\t$0\n}'],
+            ['pub(crate) enum kind |', 'pub(crate) enum Kind {\n\t$0\n}'],
+            ['    trait HTTPServer |', '    trait HTTPServer {\n\t$0\n}'],
+            ['mod my mod |', 'mod my_mod {\n\t$0\n}'],
+            ['struct A |{}', undefined],
+            ['// struct a |', undefined],
+            ['struct |', undefined],
+        ])
+    })
+
     test('names followed by `is` are given a type', () => {
         check([
             ['fn f() { let total is| }', 'fn f() { let total: ${1:Type} =  }'],

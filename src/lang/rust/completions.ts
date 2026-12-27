@@ -5,7 +5,7 @@ import {
 } from '@/lang/rust/extract_function'
 import { extractRustTargetReversed } from '@/lang/rust/extract_target'
 import { matchHeader } from '@/lang/rust/match_header'
-import { matchName } from '@/lang/rust/match_name'
+import { matchItemName, matchName } from '@/lang/rust/match_name'
 import rustScopes from '@/lang/rust/scopes'
 import { Completion, CompletionContext, CompletionRegistry } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
@@ -199,6 +199,45 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
             return Completion.newInstance({
                 preview: md`Insert \`${snippet}\`.`,
                 target: rangeBefore(ctx.cursor, length),
+                snippet,
+            })
+        },
+    },
+    {
+        docs: md`
+            Formats the name of a type or module written as separate words, and begins its body.
+
+            \`struct my struct  \` → \`struct MyStruct { /* stop here */ }\`
+
+            \`mod my mod  \` → \`mod my_mod { /* stop here */ }\`
+
+            Triggered by a second space, since words are separated by spaces.
+
+            To declare an item without a body, type \`;\` instead.
+
+            **Constraints:**
+
+            - After \`struct\`, \`enum\`, \`union\`, \`trait\` or \`mod\`, which may follow \`pub\`
+            - Nothing else in line
+        `,
+        minLookbehind: 'mod a '.length,
+        trigger: ' ',
+        resolver(ctx) {
+            const left = ctx.left().rest()
+            const found = /\S $/.test(left) ? matchItemName(left) : undefined
+            if (!found || ctx.right().rest().trim() !== '' || ctx.inScope('macroRules')) {
+                return undefined
+            }
+            const { document, tokens } = ctx.docInfo
+            const lineBegin = document.offsetAt(ctx.cursor.with({ character: 0 }))
+            const begin = lineBegin + left.length - left.trimStart().length
+            if (tokens[Token.findNearest(tokens, begin, 'right')]?.begin !== begin) {
+                return undefined // inside of a comment or string
+            }
+            const snippet = `${found.name} {\n\t$0\n}`
+            return Completion.newInstance({
+                preview: md`Insert \`${found.name} {}\`.`,
+                target: rangeBefore(ctx.cursor, found.length),
                 snippet,
             })
         },

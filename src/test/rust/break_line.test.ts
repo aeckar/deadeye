@@ -1,61 +1,14 @@
 import { breakRustLine, readRustLimit } from '@/lang/rust/break_line'
-import rustScopes from '@/lang/rust/scopes'
-import rustLanguage from '@/lang/rust/syntax'
-import { applyEdits, lineBreaks } from '@/schema/line_breaks'
+import { callAfterList } from '@/lang/rust/call_after_list'
 import IntervalTreeService from '@/services/interval_tree_service'
+import { typeKeys } from '@/test/type_keys'
 import * as assert from 'assert'
 
 const LIMIT = 100
-const PAIRS: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}', '"': '"' }
 
-/** Types each key at `|`, while closing brackets and quotes the same way as the editor. */
-function type(marked: string, keys: string, eol = '\n'): string {
-    let cursor = marked.indexOf('|')
-    let text = marked.replace('|', '')
-    let skipsNextWs = false
-    for (const keyIn of keys) {
-        if (skipsNextWs && keyIn === ' ') {
-            skipsNextWs = false
-            continue
-        }
-        skipsNextWs = false
-        let skipsKey = false
-        const breaks = lineBreaks(breakRustLine, isNested => {
-            const tokens = rustLanguage.tokenize(text)
-            const scopes = rustScopes.extractScopes(tokens)
-            return {
-                text,
-                tokens,
-                scopesAt: e => scopes.search([e, e + 1]).sort((a, b) => a.begin - b.begin),
-                cursor,
-                keyIn,
-                limit: LIMIT,
-                indent: '    ',
-                eol,
-                isNested,
-            }
-        })
-        for (const found of breaks) {
-            text = applyEdits(text, found.edits)
-            cursor = found.cursor
-            skipsKey = found.skipsKey
-            skipsNextWs = found.skipsNextWs
-        }
-        if (skipsKey) {
-            continue
-        }
-        const next = text[cursor]
-        if (!')]}"'.includes(keyIn) || next !== keyIn) {
-            const isInString = rustLanguage
-                .tokenize(text)
-                .some(e => e.kind === ('STRING' as string) && e.begin < cursor && e.end > cursor)
-            const isClosed = !isInString && (next === undefined || /[\s)\]};,]/.test(next))
-            const close = isClosed ? (PAIRS[keyIn] ?? '') : ''
-            text = text.slice(0, cursor) + keyIn + close + text.slice(cursor)
-        }
-        cursor += 1
-    }
-    return text.slice(0, cursor) + '|' + text.slice(cursor)
+/** Types each key without any other rule. */
+function type(marked: string, keys: string, eol?: string): string {
+    return typeKeys(marked, keys, { rules: [breakRustLine], limit: LIMIT, eol })
 }
 
 /** Asserts how code typed in a function is broken, and that its tokens are otherwise the same. */
@@ -473,6 +426,30 @@ suite('Rust Line Breaks', () => {
             ['if a\n    && b|', ' {', 'if a\n    && b\n{|}'],
         ] as const) {
             assert.strictEqual(type(`fn f() {\n${src}\n}`, keys), `fn f() {\n${expected}\n}`)
+        }
+    })
+
+    test('calls typed where an item is expected follow the list', () => {
+        for (const [src, keys, expected] of [
+            ['let x = foo(a, |);', '.', 'let x = foo(a).|;'],
+            ['let x = foo(a|);', ',.b', 'let x = foo(a).b|;'],
+            ['foo(\n    a,\n    |\n)', '.', 'foo(\n    a,\n).|'],
+            ['let x = foo(a, |).bar();', '.', 'let x = foo(a)\n    .|\n    .bar();'],
+            ['foo(\n    a,\n    |\n).bar();', '.', 'foo(\n    a,\n)\n.|\n.bar();'],
+            [
+                'let x = items.map(a, |).bar().baz();',
+                '.',
+                'let x = items\n    .map(a)\n    .|\n    .bar()\n    .baz();',
+            ],
+            ['items\n    .map(a, |)\n    .bar()', '.', 'items\n    .map(a)\n    .|\n    .bar()'],
+            ['let x = foo(a, |)?;', '.', 'let x = foo(a)?.|;'],
+            ['let (a, |) = b;', '..', 'let (a, ..|) = b;'],
+            ['let (a|) = b;', ',..', 'let (a, ..|) = b;'],
+            ['Point { a, | }', '.', 'Point { a, .| }'],
+            ['foo(|)', '.', 'foo(.|)'],
+        ]) {
+            const actual = typeKeys(src, keys, { rules: [callAfterList, breakRustLine] })
+            assert.strictEqual(actual, expected, src)
         }
     })
 

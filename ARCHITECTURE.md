@@ -171,7 +171,9 @@ Completion registries are defined in `completions.ts`, permits declaring what co
 
 A completion may also declare an `action`, which requests an edit from another extension, such as extracting a function using rust-analyzer. Resolvers only describe the action, since it is applied by `TextInsertionService`.
 
-Languages may also declare a line breaker, defined in `line_breaks.ts`, which splits a line that becomes too long while it is typed. Like completion resolvers, it only describes the edits, which are applied by `TextInsertionService`. It should follow the formatter of that language, so that formatting the file afterward changes as little as possible. The maximum length of a line is found by `LineLimitService`, from the configuration file of the formatter or else the first of `editor.rulers`.
+Languages may also declare **key rules**, defined in `key_edits.ts`, which change what a key does: breaking a line that becomes too long, ending a statement, or adding spaces around a symbol. Each rule is a function from the context of the key to the edits to be made before it is inserted, if any. Rules are applied in order, each to the result of the last. Like completion resolvers, they only describe the edits, which are applied by `TextInsertionService`. The rules in `utils/bracket_keys.ts` come last, and apply to every language.
+
+Rules should follow the formatter of the language, so that formatting the file afterward changes as little as possible. The maximum length of a line is found by `LineLimitService`, from the configuration file of the formatter or else the first of `editor.rulers`. If a rule may guess wrong, its edit should be revertible by typing the same key again.
 
 ```mermaid
 %%{init: {'flowchart': {'defaultRenderer': 'elk'}}}%%
@@ -236,11 +238,15 @@ Tests are organized by language, then by subject.
 
 - `test/` (top level): tests that involve more than one language or the editor itself.
     - `editing.test.ts`: Typing and deletion in an actual editor. Reserved for behavior that depends on VS Code, since it is slow.
+    - `bracket_keys.test.ts`: Rules for brackets, which apply to every language.
+    - `type_keys.ts`: Simulates typing with every rule, without opening an editor.
 - `test/<lang>/`: tests for one language, named after the file they cover in `lang/<lang>/`.
     - `syntax.test.ts`: Tokens produced by `syntax.ts`.
     - `scopes.test.ts`: Scopes produced by `scopes.ts`.
     - `completions.test.ts`: Completions resolved from `completions.ts`, against documents that are never opened.
     - `break_line.test.ts`: Lines broken by `break_line.ts`, compared to the output of Rustfmt.
+    - `end_statement.test.ts`: Statements ended by `end_statement.ts`.
+    - `spacing.test.ts`: Spaces added by `spacing.ts`.
     - `extract_target.test.ts`: Targets extracted by `extract_target.ts`.
     - `extract_function.test.ts`: Commands chosen by `extract_function.ts`.
 

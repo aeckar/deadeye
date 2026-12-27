@@ -37,7 +37,8 @@ async function settle(): Promise<void> {
 function read({ document, selection }: TextEditor): string {
     const text = document.getText()
     const offset = document.offsetAt(selection.active)
-    return text.slice(0, offset) + '|' + text.slice(offset)
+    const marked = text.slice(0, offset) + '|' + text.slice(offset)
+    return marked.replace(/\r\n/g, '\n') // new documents use the separator of the platform
 }
 
 async function type(marked: string, keys: string, language?: string): Promise<string> {
@@ -46,6 +47,14 @@ async function type(marked: string, keys: string, language?: string): Promise<st
         await commands.executeCommand('type', { text })
         await settle()
     }
+    return read(editor)
+}
+
+/** Types without waiting for each key to be handled. */
+async function typeAtOnce(marked: string, keys: string): Promise<string> {
+    const editor = await open(marked)
+    await Promise.all([...keys].map(text => commands.executeCommand('type', { text })))
+    await settle()
     return read(editor)
 }
 
@@ -259,16 +268,16 @@ suite('Editing', () => {
         try {
             for (const [keys, expected] of [
                 [
-                    'return Err(Error::new("one two three four five six seven, eight"));',
-                    'return Err(Error::new(\n        "one two three four five six seven, eight",\n    ));|',
+                    'return Err(Error::new("one two three four five six seven, eight"))',
+                    'return Err(Error::new(\n        "one two three four five six seven, eight",\n    ))|',
                 ],
                 [
-                    'let a_very_long_variable_name: Number = first(second(a, b), c);',
-                    'let a_very_long_variable_name: Number =\n        first(second(a, b), c);|',
+                    'let a_very_long_variable_name: Number = first(second(a, b), c)',
+                    'let a_very_long_variable_name: Number =\n        first(second(a, b), c)|',
                 ],
                 [
-                    'let x = "one two three four five six seven eight nine ten \\" a";',
-                    'let x = "one two three four five six seven eight nine \\\n             ten \\" a";|',
+                    'let x = "one two three four five six seven eight nine ten \\" a"',
+                    'let x = "one two three four five six seven eight nine \\\n             ten \\" a"|',
                 ],
             ]) {
                 const editor = await open('fn f() {\n    |\n}')
@@ -279,6 +288,78 @@ suite('Editing', () => {
         } finally {
             await setRulers(undefined)
         }
+    })
+
+    test('statements are ended by a semicolon, and all at once undone', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        const src = 'fn f() {\n    let x = a(\n        b(c|),\n    )\n}'
+        const expected = 'fn f() {\n    let x = a(\n        b(c),\n    );\n    |\n}'
+        const editor = await open(src)
+        await commands.executeCommand('type', { text: ';' })
+        await settle()
+        assert.strictEqual(read(editor), expected)
+        await commands.executeCommand('undo')
+        await settle()
+        assert.strictEqual(editor.document.getText(), src.replace('|', ''))
+        assert.strictEqual(await typeAtOnce(src, ';\nd'), expected.replace('|', 'd|'))
+        assert.strictEqual(
+            await typeAtOnce('fn f() { let x = [0|] }', ';2'),
+            'fn f() { let x = [0; 2|] }',
+        )
+    })
+
+    test('a key typed again reverts what it did', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        for (const [src, keys, expected] of [
+            ['fn f() { g(a|, b) }', ';;', 'fn f() { g(a;|, b) }'],
+            ['fn f() {\n    let x = [0|]\n}', ';;', 'fn f() {\n    let x = [0];\n    |\n}'],
+            ['fn f() { let (a, |) = b; }', '..', 'fn f() { let (a, ..|) = b; }'],
+            ['fn f() { g(a, |).h(); }', '.i', 'fn f() { g(a)\n    .i|\n    .h(); }'],
+        ]) {
+            assert.strictEqual(await type(src, keys), expected)
+            assert.strictEqual(await typeAtOnce(src, keys), expected)
+        }
+    })
+
+    test('spaces are added around symbols', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        for (const [src, keys, expected] of [
+            ['fn f() { | }', 'x==y&&z', 'fn f() { x == y && z| }'],
+            ['fn f() { | }', 'x="a"', 'fn f() { x = "a"| }'],
+            ['fn f() { | }', 'x=g(a,b)', 'fn f() { x = g(a, b)| }'],
+            ['fn f() { | }', 'S{a}', 'fn f() { S { a }| }'],
+            ['fn f() { g|; }', '( a', 'fn f() { g(\n    a|\n); }'],
+        ]) {
+            assert.strictEqual(await type(src, keys), expected)
+            assert.strictEqual(await typeAtOnce(src, keys), expected)
+        }
+    })
+
+    test('types are declared by separate words', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        for (const [keys, expected] of [
+            ['struct my type  a', 'struct MyType {\n    a|\n}'],
+            ['mod my mod  ', 'mod my_mod {\n    |\n}'],
+            ['pub struct my type;', 'pub struct MyType;\n|'],
+        ]) {
+            assert.strictEqual(await typeAtOnce('|', keys), expected)
+        }
+    })
+
+    test('blocks after a split condition are closed', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        const src = 'fn f() {\n    if a\n        && b|\n}'
+        assert.strictEqual(await type(src, ' {'), 'fn f() {\n    if a\n        && b\n    {|}\n}')
     })
 
     test('long lines are not broken without a limit', async function () {

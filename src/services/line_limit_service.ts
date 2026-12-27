@@ -1,5 +1,5 @@
 import log from '@/logger'
-import { LineBreakConfig } from '@/schema/line_breaks'
+import { KeyConfig } from '@/schema/key_edits'
 import LanguageInfoService from '@/services/language_info_service'
 import { ExtensionContext, TextDocument, Uri, window, workspace } from 'vscode'
 
@@ -31,8 +31,8 @@ class LineLimitService {
             workspace.onDidOpenTextDocument(document => this.get(document)),
             workspace.onDidSaveTextDocument(document => this.reset(document.uri)),
         )
-        for (const [_, { lineBreaks }] of LanguageInfoService.select('')) {
-            for (const file of lineBreaks?.configFiles ?? []) {
+        for (const [_, { keys }] of LanguageInfoService.select('')) {
+            for (const file of keys?.configFiles ?? []) {
                 const watcher = workspace.createFileSystemWatcher(`**/${file}`)
                 ctx.subscriptions.push(
                     watcher,
@@ -50,7 +50,7 @@ class LineLimitService {
     /** Returns the maximum length of a line, or `null` if there is none. */
     static get(document: TextDocument): number | null {
         const { languageId } = document
-        const config = LanguageInfoService.get(languageId)?.lineBreaks
+        const config = LanguageInfoService.get(languageId)?.keys
         if (!config) {
             return null
         }
@@ -72,7 +72,7 @@ class LineLimitService {
         return (typeof ruler === 'object' ? ruler?.column : ruler) ?? null
     }
 
-    private static async load(key: string, folder: Uri, config: LineBreakConfig): Promise<void> {
+    private static async load(key: string, folder: Uri, config: KeyConfig): Promise<void> {
         const { limits } = this
         const limit = await findLimit(folder, config)
         if (limits === this.limits) {
@@ -82,8 +82,8 @@ class LineLimitService {
 
     /** Discards every limit if the given file may specify one. */
     private static reset(uri: Uri) {
-        for (const [_, { lineBreaks }] of LanguageInfoService.select('')) {
-            if (lineBreaks?.configFiles.some(e => uri.path.endsWith(`/${e}`))) {
+        for (const [_, { keys }] of LanguageInfoService.select('')) {
+            if (keys?.configFiles.some(e => uri.path.endsWith(`/${e}`))) {
                 this.limits = new Map()
                 window.visibleTextEditors.forEach(e => this.get(e.document))
                 return
@@ -100,7 +100,7 @@ function folderOf(document: TextDocument): Uri | undefined {
 }
 
 /** Only the nearest configuration file is used, even if it does not specify a limit. */
-async function findLimit(folder: Uri, config: LineBreakConfig): Promise<number | null> {
+async function findLimit(folder: Uri, config: KeyConfig): Promise<number | null> {
     while (true) {
         for (const file of config.configFiles) {
             let contents: string

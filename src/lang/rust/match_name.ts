@@ -4,9 +4,14 @@ import rustScopes from '@/lang/rust/scopes'
 import { CompletionContext } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
 import { Token } from '@/schema/syntax'
-import { toScreamCase, toSnakeCase } from '@/utils/char_type'
+import { toPascalCase, toScreamCase, toSnakeCase } from '@/utils/char_type'
 
 const WORDS = /(?:\p{XID_Continue}+\s+)*\p{XID_Continue}+$/u
+const ITEM_NAME =
+    /^\s*(?:pub(?:\([^)]*\))?\s+)?(struct|enum|union|trait|mod)\s+((?:\p{XID_Continue}+\s+)*\p{XID_Continue}+\s*)$/u
+
+/** Keywords that declare an item, which is not a field even if directly before `{`. */
+const ITEMS: readonly string[] = ['struct', 'enum', 'union', 'trait', 'mod']
 const BINDINGS: readonly string[] = ['let', 'const', 'static']
 
 /** Keywords that may come before a name, but are not part of it. */
@@ -97,6 +102,9 @@ export function matchName(
         return undefined
     }
     const chunks = words.map(e => e.text)
+    if (!isBinding && ITEMS.includes(chunks[0])) {
+        return undefined
+    }
     if (chunks.some(e => NOT_NAMES.includes(e))) {
         return undefined
     }
@@ -113,4 +121,34 @@ export function matchName(
         needsType,
         isTyped,
     }
+}
+
+/** The name of an item written as separate words. */
+export type ItemNameMatch = {
+    /** The keyword that declares the item. */
+    readonly keyword: string
+
+    /** The name, formatted according to what is being declared. */
+    readonly name: string
+
+    /** The number of characters between the beginning of the name and the cursor. */
+    readonly length: number
+}
+
+/**
+ * Returns the name of the type or module being declared, given the line before the cursor.
+ *
+ * A single word is also formatted.
+ */
+export function matchItemName(left: string): ItemNameMatch | undefined {
+    const found = ITEM_NAME.exec(left)
+    if (!found) {
+        return undefined
+    }
+    const [, keyword, words] = found
+    const chunks = words.split(/[\s_]+/).filter(e => e !== '')
+    const name = keyword === 'mod' ? toSnakeCase(chunks) : toPascalCase(chunks)
+    return rustLanguage.tokenize(name)[0]?.kind === 'ID'
+        ? { keyword, name, length: words.length }
+        : undefined
 }
