@@ -1,9 +1,27 @@
-import rustGrammar from '@/lang/rust/grammar'
-import { RustLine } from '@/lang/rust/line'
-import { KeyContext, KeyEdit } from '@/schema/key_edits'
-import { closeOf, openBefore } from '@/utils/brackets'
+//! Rule for calls that are typed inside of a list, but belong after it.
+import { Grammar } from '@/schema/grammar'
+import { KeyContext, KeyEdit, KeyRule } from '@/schema/key_edits'
+import { UnknownTokenKind } from '@/schema/syntax'
 import { isInText } from '@/utils/bracket_keys'
-import { Edits } from '@/utils/line'
+import { closeOf, openBefore } from '@/utils/brackets'
+import { Edits, Line } from '@/utils/line'
+
+/** Specifies how methods are called in a certain language. */
+export type CallKeysConfig = {
+    readonly grammar: Grammar
+
+    /** The operator that begins with `..`, if there is one that may be used as an item. */
+    readonly range?: string
+
+    /** Scopes where `.` is typed as usual. */
+    readonly excludedScopes?: readonly string[]
+
+    /** Operators that may come between a call and the next one. */
+    readonly postfixKinds?: readonly UnknownTokenKind[]
+
+    /** Tokens that may be part of the name of a function, besides operands. */
+    readonly nameKinds?: readonly UnknownTokenKind[]
+}
 
 /**
  * Moves the cursor past the closing bracket when `.` is typed where another item is expected,
@@ -11,13 +29,18 @@ import { Edits } from '@/utils/line'
  *
  * If a call already follows, it is moved to the line after the new one.
  *
- * Typing `.` again reverts this and inserts `..`, which may be a range or used in patterns.
+ * Typing `.` again reverts this and inserts the range operator, if the language has one.
  */
-export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
+export function callAfterList(cfg: CallKeysConfig): KeyRule {
+    return ctx => moveCall(ctx, cfg)
+}
+
+function moveCall(ctx: KeyContext, cfg: CallKeysConfig): KeyEdit | undefined {
+    const { grammar, range, excludedScopes = [], postfixKinds = [], nameKinds = [] } = cfg
     if (ctx.keyIn !== '.' || isInText(ctx)) {
         return undefined
     }
-    const line = RustLine.newInstance(ctx)
+    const line = Line.newInstance(ctx, grammar)
     const { tokens, cursor, cursorIdx: closeIdx } = line
     const openIdx = openBefore(tokens, closeIdx)
     const isEmpty = openIdx === closeIdx - 1
@@ -25,14 +48,15 @@ export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
         !(isEmpty ? line.isCall(openIdx) : line.kindAt(closeIdx - 1) === 'COMMA') ||
         !['OPEN_PAREN', 'OPEN_BRAC'].includes(line.kindAt(openIdx) ?? '') ||
         closeOf(tokens, openIdx) !== closeIdx ||
-        ctx.scopesAt(cursor).some(e => ['fnParams', 'macroRules', 'procMacro'].includes(e.kind))
+        ctx.scopesAt(cursor).some(e => excludedScopes.includes(e.kind))
     ) {
         return undefined
     }
     const edits = Edits.newInstance(cursor)
-    if (ctx.isRepeated) {
-        const range = ctx.text[cursor - 1] === ',' ? ' ..' : '..'
-        return edits.replace(cursor, cursor, range, true).finish({ skipsKey: true })
+    const isRevertible = range !== undefined
+    if (ctx.isRepeated && isRevertible) {
+        const text = ctx.text[cursor - 1] === ',' ? ' ' + range : range
+        return edits.replace(cursor, cursor, text, true).finish({ skipsKey: true })
     }
     const { begin: closeBegin } = tokens[closeIdx]
     const isVertical = !isEmpty && line.endsLine(openIdx)
@@ -45,19 +69,19 @@ export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
         edits.replace(tokens[closeIdx - 1].begin, closeBegin, '', true) // leftover comma
     }
     let lastIdx = closeIdx
-    while (line.kindAt(lastIdx + 1) === 'QMARK') {
+    while (postfixKinds.includes(line.kindAt(lastIdx + 1) ?? 'UNKNOWN')) {
         lastIdx += 1
     }
     const { end } = tokens[lastIdx]
     const skipped = end - closeBegin
     if (line.kindAt(lastIdx + 1) !== 'DOT') {
-        return edits.finish({ skipped, isRevertible: true })
+        return edits.finish({ skipped, isRevertible })
     }
     if (line.endsLine(lastIdx)) {
         const text = line.newLine(line.indentAt(tokens[lastIdx + 1].begin))
         return edits
             .replace(end, end, text, false)
-            .finish({ skipped: skipped + text.length, isRevertible: true })
+            .finish({ skipped: skipped + text.length, isRevertible })
     }
 
     // Give every call in this line its own
@@ -79,7 +103,7 @@ export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
             edits.replace(line.gapBefore(idx), tokens[idx].begin, text, false)
         }
     }
-    return edits.finish({ skipped: skipped + text.length, isRevertible: true })
+    return edits.finish({ skipped: skipped + text.length, isRevertible })
 
     /** Returns every `.` before the list in the same line, except for one after a short name. */
     function dotsBefore(): number[] {
@@ -91,11 +115,7 @@ export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
                 idx = openBefore(tokens, idx)
             } else if (kind === 'DOT') {
                 found.unshift(idx)
-            } else if (
-                !rustGrammar.operandKinds.has(kind) &&
-                kind !== 'PATH_SEP' &&
-                kind !== 'BANG'
-            ) {
+            } else if (!grammar.operandKinds.has(kind) && !nameKinds.includes(kind)) {
                 break
             }
             idx -= 1

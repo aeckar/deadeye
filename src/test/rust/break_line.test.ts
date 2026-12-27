@@ -1,5 +1,5 @@
 import { breakRustLine, readRustLimit } from '@/lang/rust/break_line'
-import { callAfterList } from '@/lang/rust/call_after_list'
+import { callAfterRustList } from '@/lang/rust/keys'
 import IntervalTreeService from '@/services/interval_tree_service'
 import { typeKeys } from '@/test/type_keys'
 import * as assert from 'assert'
@@ -542,7 +542,7 @@ suite('Rust Line Breaks', () => {
             ['f(/* a */ |)', '.', 'f(/* a */ .|)'],
             ['"f(|)"', '.', '"f(.|)"'],
         ]) {
-            const actual = typeKeys(src, keys, { rules: [callAfterList, breakRustLine] })
+            const actual = typeKeys(src, keys, { rules: [callAfterRustList, breakRustLine] })
             assert.strictEqual(actual, expected, src)
         }
     })
