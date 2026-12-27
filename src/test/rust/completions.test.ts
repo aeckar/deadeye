@@ -29,12 +29,10 @@ function documentOf(content: string): TextDocument {
     } as unknown as TextDocument
 }
 
+type Match = { readonly completion: Completion; readonly trigger: string }
+
 /** Returns the first match, and the trigger that applies it, once `key` is typed at the offset. */
-function match(
-    document: TextDocument,
-    key: string,
-    offset: number,
-): { completion: Completion; trigger: string } | undefined {
+function match(document: TextDocument, key: string, offset: number): Match | undefined {
     const active = document.positionAt(offset)
     const cursor = new Position(active.line, active.character + 1)
     const ctx = CompletionContext.newInstance(
@@ -282,6 +280,55 @@ suite('Rust Completions', () => {
         ])
     })
 
+    test('names are combined wherever they are used', () => {
+        for (const [src, expected] of [
+            ['a.one two three |', 'a.one_two_three'],
+            ['a\n    .my method |()', 'a\n    .my_method()'],
+            ['my_mod::my func |()', 'my_mod::my_func()'],
+            ['foo(my arg |)', 'foo(my_arg)'],
+            ['foo(a, my arg |)', 'foo(a, my_arg)'],
+            ['foo(\n    a,\n    my arg |\n)', 'foo(\n    a,\n    my_arg\n)'],
+            ['println!("{}", my arg |)', 'println!("{}", my_arg)'],
+            ['P { a, my field | }', 'P { a, my_field }'],
+            ['a[my idx |]', 'a[my_idx]'],
+            ['a = b + !my var |;', 'a = b + !my_var;'],
+            ['return my var |;', 'return my_var;'],
+            ['let a = b as u8 + my var |;', 'let a = b as u8 + my_var;'],
+            ['a.item 2 |', 'a.item_2'],
+            ['a.my type |', 'a.my_type'], // the last word is a keyword
+            ['let (a, my var |) = b;', 'let (a, my_var) = b;'],
+            ['for my item | in a {}', 'for my_item in a {}'],
+            ['for a in my list | {}', 'for a in my_list {}'],
+        ]) {
+            assert.strictEqual(complete(`fn f() { ${src} }`), `fn f() { ${expected} }`, src)
+        }
+    })
+
+    test('combined names of types are in PascalCase', () => {
+        check([
+            ['type my type |', 'type MyType'],
+            ['enum A { B, my variant | }', 'enum A { B, MyVariant }'],
+            ['fn f(a: &my type |) {}', 'fn f(a: &MyType) {}'],
+            ['fn f(a: *const my type |) {}', 'fn f(a: *const MyType) {}'],
+            ['fn f(a: Vec<my type |>) {}', 'fn f(a: Vec<MyType>) {}'],
+            ['fn f() -> my type | {}', 'fn f() -> MyType {}'],
+            ['fn f<const max size |: u8>() {}', 'fn f<const MAX_SIZE: u8>() {}'],
+            ['impl my trait | {}', 'impl MyTrait {}'],
+            ['impl A for my type | {}', 'impl A for MyType {}'],
+            ['use a::my mod |;', 'use a::my_mod;'],
+            ['fn my func |() {}', 'fn my_func() {}'],
+        ])
+    })
+
+    test('words that begin another completion are not combined', () => {
+        check([
+            ['fn f() { a.pos x | }', 'fn f() { a.pos_x }'], // no name after the prefix
+            ['fn f() { a = x pos | }', 'fn f() { a = x_pos }'], // no code before the prefix
+            ['fn f() { g(a, b x c |); }', undefined],
+            ['fn f() { g(b() x c |); }', undefined],
+        ])
+    })
+
     test('words that are not a name are ignored', () => {
         check(
             [
@@ -289,15 +336,18 @@ suite('Rust Completions', () => {
                 'fn f() { let is| }',
                 'fn f() { let mut x | }',
                 'fn f() { let 2 b | }',
-                'fn f() { let a = b c | }',
                 'fn f() { // let a b |\n }',
-                'fn f() { a b | }',
                 'pub const unsafe fn |',
                 "fn f(a: &'static str |) {}",
-                'fn f(a: *const T b |) {}',
-                'fn f<const a b |>() {}',
-                'fn f(a: u8 b |) {}',
                 'fn f() { let type is| }',
+                'fn f() { a b  | }', // more than one space
+                'fn f() { a as b | }',
+                'fn f() { a if b | }',
+                'fn f() { a b |c }',
+                'fn f() { "a b |" }',
+                'fn f() { a // b c |\n }',
+                '#[a(b c |)]',
+                'macro_rules! a { (b c |) => {} }',
             ].map(e => [e, undefined]),
         )
     })
@@ -318,6 +368,18 @@ suite('Rust Completions', () => {
             ['const|fn a() {}', undefined],
             ['c|fname', undefined],
             ['fn a() { f| }', undefined],
+        ])
+    })
+
+    test('attributes keep the indentation of the line', () => {
+        check([
+            ['mu|', '#[must_use]'],
+            ['mustuse|', '#[must_use]'],
+            ['impl A {\n    mu|\n}', 'impl A {\n    #[must_use]\n}'],
+            ['impl A {\n    mustuse|\n}', 'impl A {\n    #[must_use]\n}'],
+            ['impl A {\n    il|\n}', 'impl A {\n    #[inline]\n\n}'],
+            ['impl A {\n    inline|\n}', 'impl A {\n    #[inline]\n\n}'],
+            ['impl A {\n    a mu|\n}', undefined],
         ])
     })
 

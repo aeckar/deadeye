@@ -18,6 +18,7 @@ import {
     commands,
     EndOfLine,
     ExtensionContext,
+    extensions,
     Hover,
     languages,
     Position,
@@ -153,7 +154,6 @@ class TextInsertionService {
             if (await this.runCompletion(editor, strategy.completion)) {
                 return
             }
-            log.warn('Completion could not be applied; inserting its trigger instead')
         }
         const canComplete =
             keyIn.length === 1 && editor.selections.length === 1 && editor.selection.isEmpty
@@ -323,34 +323,47 @@ class TextInsertionService {
         return false
     }
 
-    /** Returns true if the completion was applied. */
+    /** Returns true if the completion was applied. Otherwise, the user is told why. */
     static async runCompletion(editor: TextEditor, completion: Completion): Promise<boolean> {
-        const snippet = new SnippetString(completion.snippet)
-        const applied = await editor.insertSnippet(snippet, completion.target)
-        if (applied && completion.endCursorPos) {
-            editor.selection = new Selection(completion.endCursorPos, completion.endCursorPos)
+        const { action, endCursorPos, snippet, target } = completion
+        const unavailable = action && findUnavailable(action.extensionId)
+        if (unavailable) {
+            notifyFailure(unavailable, action)
+            return false // keep shorthand
         }
-        if (!applied || !completion.action) {
-            return applied
+        if (!(await editor.insertSnippet(new SnippetString(snippet), target))) {
+            notifyFailure(
+                'The file was changed at the same time, most likely by a formatter or another extension.',
+                null,
+            )
+            return false
         }
-        const { version } = editor.document
-        if (await this.runAction(editor, completion.action)) {
+        if (endCursorPos) {
+            editor.selection = new Selection(endCursorPos, endCursorPos)
+        }
+        if (!action) {
             return true
         }
-        window.setStatusBarMessage(
-            'Deadeye: Refactoring unavailable. The language server may still be loading',
-            5000,
-        )
+        const { version } = editor.document
+        const culprit = await this.runAction(editor, action)
+        if (culprit === null) {
+            return true
+        }
         if (editor === window.activeTextEditor && editor.document.version === version) {
             await commands.executeCommand('undo') // restore shorthand
         }
+        notifyFailure(culprit, action)
         return false
     }
 
-    /** Returns true if the code action was found and applied. */
-    private static async runAction(editor: TextEditor, action: CompletionAction): Promise<boolean> {
+    /** Returns the most likely reason why the code action was not applied, or `null` if it was. */
+    private static async runAction(
+        editor: TextEditor,
+        action: CompletionAction,
+    ): Promise<string | null> {
         const { document } = editor
         const { uri, version } = document
+        const name = extensionName(action.extensionId)
         try {
             const found = await withTimeout(
                 commands.executeCommand<CodeAction[]>(
@@ -360,25 +373,52 @@ class TextInsertionService {
                     action.kind,
                 ),
             )
-            for (const codeAction of found ?? []) {
+            if (!found) {
+                return `${name} took too long to respond. It may still be loading the project.`
+            }
+            for (const codeAction of found) {
                 const command = action.resolver(codeAction)
                 if (command) {
                     await withTimeout(
                         commands.executeCommand(command.command, ...(command.arguments ?? [])),
                     )
                     if (document.version === version) {
-                        return false // took too long, or had no effect
+                        return `${name} took too long to edit the file, or made no changes.`
                     }
-                    if (action.name !== null) {
-                        await this.renameSymbol(editor, action.name)
-                    }
-                    return true
+                    await this.finishAction(editor, action)
+                    return null
                 }
             }
         } catch (e) {
             log.error(`Exception while running code action: ${e}`)
+            return `${name} failed with an error: ${e}`
         }
-        return false
+        return (
+            `${name} cannot refactor this code. It may still be loading the project, ` +
+            'the file may not be part of one, or the code may contain an error.'
+        )
+    }
+
+    /**
+     * Names and corrects the result of a code action.
+     *
+     * Exceptions are only logged, since the code action itself was already applied.
+     */
+    private static async finishAction(editor: TextEditor, action: CompletionAction): Promise<void> {
+        const { document } = editor
+        const { active } = editor.selection // may be moved by renaming
+        if (action.name !== null) {
+            await this.renameSymbol(editor, action.name)
+        }
+        if (!action.finish) {
+            return
+        }
+        try {
+            const { edits, cursor } = action.finish(document.getText(), document.offsetAt(active))
+            await this.applyEdits(editor, edits, cursor, false) // undone at once
+        } catch (e) {
+            log.error(`Exception while finishing code action: ${e}`)
+        }
     }
 
     /** Renames the symbol at the cursor, along with every reference to it. */
@@ -409,6 +449,44 @@ class TextInsertionService {
         this.strategy = null
         editor.setDecorations(this.targetDecoration, []) // reset decorations
     }
+}
+
+/** Returns the name of the extension without its publisher. */
+function extensionName(extensionId: string): string {
+    return extensionId.slice(extensionId.indexOf('.') + 1)
+}
+
+/** Returns the reason why the extension cannot be used, or `null` if it is running. */
+function findUnavailable(extensionId: string): string | null {
+    const extension = extensions.getExtension(extensionId)
+    const name = extensionName(extensionId)
+    if (!extension) {
+        return `${name} is not installed, or is disabled in this window.`
+    }
+    if (!extension.isActive) {
+        return `${name} is not running. It may still be starting, or found no project in this folder.`
+    }
+    return null
+}
+
+/**
+ * Tells the user why a completion was not applied.
+ *
+ * Does not wait for a response, since typing is paused meanwhile.
+ */
+function notifyFailure(culprit: string, action: CompletionAction | null) {
+    log.warn(`Completion could not be applied: ${culprit}`)
+    const choice = action ? 'Show Extension' : 'Show Logs'
+    window.showWarningMessage(`Completion not applied. ${culprit}`, choice).then(chosen => {
+        if (chosen === undefined) {
+            return
+        }
+        if (action) {
+            commands.executeCommand('extension.open', action.extensionId)
+        } else {
+            log.show()
+        }
+    })
 }
 
 /** Resolves to `undefined` if the operation takes too long. */

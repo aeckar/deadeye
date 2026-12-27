@@ -212,6 +212,15 @@ type Statement = {
     readonly isBlock: boolean
 }
 
+/** The block around another one. */
+type ParentBlock = {
+    /** The opening bracket, or -1 if there is none. */
+    readonly blockIdx: number
+
+    /** The token directly inside of it that leads to the other block. */
+    readonly anchorIdx: number
+}
+
 /**
  * Ends the statement at the cursor and begins the next line.
  *
@@ -581,8 +590,8 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
         return isLast && hasValue(parent.blockIdx)
     }
 
-    /** Finds the block around this one, and the token directly inside of it that leads here. */
-    function parentOf(openIdx: number): { blockIdx: number; anchorIdx: number } {
+    /** Finds the block around this one. */
+    function parentOf(openIdx: number): ParentBlock {
         let anchorIdx = openIdx
         let blockIdx = openBefore(tokens, openIdx)
         while (blockIdx !== -1 && !isStatementBlock(blockIdx)) {

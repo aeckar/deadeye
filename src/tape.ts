@@ -268,14 +268,20 @@ export default class Tape {
         return query
     }
 
-    /** Consumes the query starting at this position, or returns an empty string. */
+    /**
+     * Consumes the longest query starting at this position, or returns an empty string.
+     *
+     * The order does not matter, even if one query is the beginning of another.
+     */
     consumeEither(...queries: string[]): string {
+        let longest = ''
         for (const query of queries) {
-            if (this.consumeAt(query) !== '') {
-                return query
+            if (query.length > longest.length && this.isAt(query)) {
+                longest = query
             }
         }
-        return ''
+        this.pos += longest.length
+        return longest
     }
 
     /**

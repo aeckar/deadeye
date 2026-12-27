@@ -1,4 +1,5 @@
-import { extractFunctionCommand } from '@/lang/rust/extract_function'
+import { extractFunctionCommand, finishFunction } from '@/lang/rust/extract_function'
+import { applyEdits } from '@/schema/key_edits'
 import * as assert from 'assert'
 import { CodeAction } from 'vscode'
 
@@ -24,6 +25,23 @@ suite('Rust Function Extraction', () => {
         const action = actionOf({ id: 1 })
         action.title = 'Extract into function'
         assert.strictEqual(extractFunctionCommand(action), action.command)
+    })
+
+    test('the function is indented, and the cursor is placed before the keyword', () => {
+        for (const [src, expected] of [
+            ['fn a() {\n}\n\nfn |b() {}', 'fn a() {\n}\n\n|fn b() {}'],
+            ['    }\n\nfn |b() {\n    }', '    }\n\n    |fn b() {\n    }'],
+            ['    }\r\n\r\nfn |b() {}', '    }\r\n\r\n    |fn b() {}'],
+            ['\t}\n\nasync fn |b() {}', '\t}\n\n\tasync |fn b() {}'],
+            ['    }\n\n    fn |b() {}', '    }\n\n    |fn b() {}'], // already indented
+            ['fn |b() {}', '|fn b() {}'],
+            ['    }\nlet |b = 1', '    }\nlet |b = 1'], // not a function
+        ]) {
+            const text = src.replace('|', '')
+            const { edits, cursor } = finishFunction(text, src.indexOf('|'))
+            const result = applyEdits(text, edits)
+            assert.strictEqual(result.slice(0, cursor) + '|' + result.slice(cursor), expected)
+        }
     })
 
     test('other code actions are ignored', () => {

@@ -18,6 +18,29 @@ export const LIST_SCOPES: readonly string[] = [
     'match',
 ]
 
+/** Tokens that can end an expression or statement. */
+export const CODE_END: readonly string[] = [
+    'ID',
+    'RAW_IDENT',
+    'SELF',
+    'TRUE',
+    'FALSE',
+    'AWAIT',
+    'INTEGER',
+    'FLOAT',
+    'STRING',
+    'BYTE_STRING',
+    'RAW_STRING',
+    'RAW_BYTE_STRING',
+    'CHAR',
+    'BYTE_CHAR',
+    'CLOSE_PAREN',
+    'CLOSE_BRAC',
+    'CLOSE_CURLY',
+    'QMARK',
+    'SEMICOLON',
+]
+
 const rustGrammar = Grammar.newInstance({
     operandKinds: [
         'ID',

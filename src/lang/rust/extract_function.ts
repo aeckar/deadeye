@@ -1,7 +1,11 @@
+import { CODE_END } from '@/lang/rust/grammar'
+import { EXTRACT_PREFIX } from '@/lang/rust/prefixes'
 import rustScopes from '@/lang/rust/scopes'
-import { CompletionContext } from '@/schema/completions'
+import { CompletionActionConfig, CompletionContext } from '@/schema/completions'
+import { CursorEdit } from '@/schema/key_edits'
 import { ScopeKind } from '@/schema/scopes'
 import { Token } from '@/schema/syntax'
+import Tape from '@/tape'
 import { toSnakeCase } from '@/utils/char_type'
 import { TRIVIA } from '@/utils/constants'
 import { CodeAction, Command, Range } from 'vscode'
@@ -18,35 +22,20 @@ const EXTRACTABLE = [
     'forLoop',
 ] as const
 
-/** Tokens that can end an expression or statement. */
-const CODE_END: readonly string[] = [
-    'ID',
-    'RAW_IDENT',
-    'SELF',
-    'TRUE',
-    'FALSE',
-    'AWAIT',
-    'INTEGER',
-    'FLOAT',
-    'STRING',
-    'BYTE_STRING',
-    'RAW_STRING',
-    'RAW_BYTE_STRING',
-    'CHAR',
-    'BYTE_CHAR',
-    'CLOSE_PAREN',
-    'CLOSE_BRAC',
-    'CLOSE_CURLY',
-    'QMARK',
-    'SEMICOLON',
-]
-
 /** The words after `x`. The first must be a valid name, but the others may be digits. */
 const NAME = /^\s+[\p{XID_Start}_]\p{XID_Continue}*(?:\s+\p{XID_Continue}+)*$/u
 
+/** The name of a function to be extracted. */
+export type FunctionName = {
+    /** The offset of `x`. */
+    readonly begin: number
+
+    /** The words after `x`, combined. */
+    readonly name: string
+}
+
 /**
- * Returns the function name given by `x first second` directly before the offset,
- * along with the offset of `x`.
+ * Returns the function name given by `x first second` directly before the offset.
  *
  * Since `x` is a common name, it must be located between the code to extract and another name.
  * This is never valid Rust, except inside of macros.
@@ -55,7 +44,7 @@ export function functionNameBefore(
     docText: string,
     tokens: readonly Token[],
     end: number,
-): { begin: number; name: string } | undefined {
+): FunctionName | undefined {
     const lineBegin = docText.lastIndexOf('\n', end - 1) + 1
     let prev: Token | null = null // ignores comments
     for (const [idx, tok] of tokens.entries()) {
@@ -64,7 +53,7 @@ export function functionNameBefore(
         }
         if (
             tok.begin >= lineBegin &&
-            docText.slice(tok.begin, tok.end) === 'x' &&
+            docText.slice(tok.begin, tok.end) === EXTRACT_PREFIX &&
             tokens[idx + 1]?.kind === 'ID' && // not a keyword, as in `x as u8`
             prev &&
             CODE_END.includes(prev.kind)
@@ -119,6 +108,18 @@ export function extractableRange(
     return context.range(begin, scope.begin + contents.trimEnd().length)
 }
 
+/** Returns the edit by rust-analyzer that moves the code in this range to a new function. */
+export function extractFunctionAction(range: Range, name: string): CompletionActionConfig {
+    return {
+        extensionId: 'rust-lang.rust-analyzer',
+        kind: 'refactor.extract',
+        range,
+        resolver: extractFunctionCommand,
+        name,
+        finish: finishFunction,
+    }
+}
+
 /**
  * Returns the command that extracts a function, given a code action by rust-analyzer.
  *
@@ -138,4 +139,25 @@ export function extractFunctionCommand(action: CodeAction): Command | undefined 
     return (
         item && { title, command: 'rust-analyzer.resolveCodeAction', arguments: [item.arguments] }
     )
+}
+
+/**
+ * Moves the cursor from the name of the extracted function to directly before `fn`.
+ *
+ * Also indents the first line, since rust-analyzer does not if the function is in another scope.
+ * The function is inserted after the one it is extracted from, so both have the same indentation.
+ */
+export function finishFunction(text: string, cursor: number): CursorEdit {
+    const lineBegin = text.lastIndexOf('\n', cursor - 1) + 1
+    const line = text.slice(lineBegin, cursor)
+    const column = line.search(/\bfn\s+$/)
+    if (column === -1) {
+        return { edits: [], cursor }
+    }
+    const prevLine = text.slice(0, lineBegin).trimEnd().split('\n').at(-1)!
+    const indent = Tape.isWs(line[0]) ? '' : /^[ \t]*/.exec(prevLine)![0]
+    return {
+        edits: indent === '' ? [] : [{ begin: lineBegin, end: lineBegin, text: indent }],
+        cursor: lineBegin + column + indent.length,
+    }
 }

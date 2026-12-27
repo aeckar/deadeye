@@ -1,9 +1,11 @@
 //! Completion registry schema and utilities.
 //!
 //! Also provides algorithms and data structures used to parse completion shorthands.
-import { CodeAction, Command, MarkdownString, Position, Range, TextDocument, window } from 'vscode'
+import { CodeAction, Command, MarkdownString, Position, Range, TextDocument } from 'vscode'
 
 import DocumentInfo from '@/document_info'
+import log from '@/logger'
+import { CursorEdit } from '@/schema/key_edits'
 import { Token } from '@/schema/syntax'
 import Scope from '@/scope'
 import Tape from '@/tape'
@@ -142,11 +144,17 @@ export class CompletionFamily<ScopeKind extends string> {
     }
 }
 
+/** Describes the last edit of a code action, given the text and cursor it resulted in. */
+export type ActionFinisher = (text: string, cursor: number) => CursorEdit
+
 /**
  * Configuration parameter for {@link CompletionAction}.
  * @see {@link CompletionAction.newInstance}
  */
 export type CompletionActionConfig = {
+    /** @see {@link CompletionAction.extensionId} */
+    readonly extensionId: string
+
     /** @see {@link CompletionAction.kind} */
     readonly kind: string
 
@@ -158,6 +166,9 @@ export type CompletionActionConfig = {
 
     /** @see {@link CompletionAction.name} */
     readonly name?: string
+
+    /** @see {@link CompletionAction.finish} */
+    readonly finish?: ActionFinisher
 }
 
 /**
@@ -167,6 +178,9 @@ export type CompletionActionConfig = {
  */
 export class CompletionAction {
     private constructor(
+        /** The extension that makes the edit, such as `rust-lang.rust-analyzer`. */
+        readonly extensionId: string,
+
         /** The kind of code action to request, such as `refactor.extract`. */
         readonly kind: string,
 
@@ -178,10 +192,20 @@ export class CompletionAction {
 
         /** If not `null`, is given to the symbol at the cursor after the code action is applied. */
         readonly name: string | null,
+
+        /** If not `null`, corrects the result after the symbol is renamed, and moves the cursor. */
+        readonly finish: ActionFinisher | null,
     ) {}
 
     static newInstance(cfg: CompletionActionConfig): CompletionAction {
-        return new this(cfg.kind, cfg.range, cfg.resolver, cfg.name ?? null)
+        return new this(
+            cfg.extensionId,
+            cfg.kind,
+            cfg.range,
+            cfg.resolver,
+            cfg.name ?? null,
+            cfg.finish ?? null,
+        )
     }
 }
 
@@ -286,7 +310,7 @@ export class Completion {
                             `(${e.start.line},${e.start.character}:${e.end.line},${e.end.character})`,
                     )
                     .join(', ')
-                window.showWarningMessage(`Deadeye: Error range(s) outside of target: [${strings}]`)
+                log.warn(`Error range(s) outside of target: [${strings}]`)
                 errors = cfg.errors.filter(e => cfg.target.contains(e))
             } else {
                 errors = cfg.errors

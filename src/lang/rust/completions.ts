@@ -1,11 +1,11 @@
 import {
     extractableRange,
-    extractFunctionCommand,
+    extractFunctionAction,
     functionNameBefore,
 } from '@/lang/rust/extract_function'
 import { extractRustTargetReversed } from '@/lang/rust/extract_target'
 import { matchHeader } from '@/lang/rust/match_header'
-import { matchItemName, matchName } from '@/lang/rust/match_name'
+import { matchItemName, matchName, matchWords } from '@/lang/rust/match_name'
 import rustScopes from '@/lang/rust/scopes'
 import { Completion, CompletionContext, CompletionRegistry } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
@@ -675,14 +675,15 @@ Insert \`#[$0]\`.
             }
             const tape = ctx.left()
             tape.consumeWs()
-            if (tape.consumeEither('mu', 'mustuse') === '' || !tape.isExhausted()) {
+            const form = tape.consumeEither('mu', 'mustuse')
+            if (form === '' || !tape.isExhausted()) {
                 return undefined
             }
             return Completion.newInstance({
                 preview: md`
 Insert \`#[must_use]\`.
                 `,
-                target: rangeBefore(ctx.cursor),
+                target: rangeBefore(ctx.cursor, form.length),
                 snippet: '#[must_use]',
             })
         },
@@ -717,14 +718,15 @@ Insert \`#[must_use]\`.
             }
             const tape = ctx.left()
             tape.consumeWs()
-            if (tape.consumeEither('il', 'inline') === '' || !tape.isExhausted()) {
+            const form = tape.consumeEither('il', 'inline')
+            if (form === '' || !tape.isExhausted()) {
                 return undefined
             }
             return Completion.newInstance({
                 preview: md`
 Insert \`#[inline]\`
                 `,
-                target: rangeBefore(ctx.cursor),
+                target: rangeBefore(ctx.cursor, form.length),
                 snippet: '#[inline]\n',
             })
         },
@@ -926,6 +928,8 @@ Insert \`#[derive()]\`.
 
             Triggered by a second space, since the words of the name are separated by spaces.
 
+            The cursor is placed before \`fn\`, so that \`p\` makes it \`pub\`.
+
             Everything from the start of the nearest scope is extracted, which is highlighted
             before the completion is triggered.
 
@@ -961,13 +965,40 @@ Insert \`#[derive()]\`.
                 preview: md`Extract highlighted code into \`${shorthand.name}\`.`,
                 target: rangeBefore(ctx.cursor, line.length - code.length),
                 snippet: '',
-                action: {
-                    kind: 'refactor.extract',
-                    range,
-                    resolver: extractFunctionCommand,
-                    name: shorthand.name,
-                },
+                action: extractFunctionAction(range, shorthand.name),
             })
+        },
+    },
+    {
+        // Must be last, since the words may be part of any other completion
+        docs: md`
+            Formats a name written as separate words, wherever it is used.
+
+            \`foo(my arg  \` → \`foo(my_arg\`
+
+            \`a.my method  \` → \`a.my_method\`
+
+            \`let a: my type  \` → \`let a: MyType\`
+
+            Triggered by a second space, since words are separated by spaces.
+
+            **Constraints:**
+
+            - Two or more words
+            - Not in the definition of a macro or in an attribute
+        `,
+        minLookbehind: 'a b '.length,
+        trigger: ' ',
+        resolver(ctx): Completion | undefined {
+            const found = matchWords(ctx)
+            return (
+                found &&
+                Completion.newInstance({
+                    preview: md`Insert \`${found.name}\`.`,
+                    target: rangeBefore(ctx.cursor, found.length),
+                    snippet: found.name,
+                })
+            )
         },
     },
 )

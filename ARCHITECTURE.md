@@ -169,7 +169,7 @@ Start each `require` list with `either`. Scopes are looked up by the tokens give
 
 Completion registries are defined in `completions.ts`, permits declaring what completions should be available on every keystroke, given the tokens and scopes found for the document in the context passed to each completion resolver.
 
-A completion may also declare an `action`, which requests an edit from another extension, such as extracting a function using rust-analyzer. Resolvers only describe the action, since it is applied by `TextInsertionService`.
+A completion may also declare an `action`, which requests an edit from another extension, such as extracting a function using rust-analyzer. Resolvers only describe the action, since it is applied by `TextInsertionService`. If that fails, the shorthand is kept, and a notification names the most likely cause.
 
 Languages may also declare **key rules**, defined in `key_edits.ts`, which change what a key does: breaking a line that becomes too long, ending a statement, or adding spaces around a symbol. Each rule is a function from the context of the key to the edits to be made before it is inserted, if any. Rules are applied in order, each to the result of the last. Like completion resolvers, they only describe the edits, which are applied by `TextInsertionService`. The rules in `utils/bracket_keys.ts` come last, and apply to every language.
 
@@ -266,6 +266,8 @@ When writing unit tests, favor testing `Tape` parsing logic and scope resolution
 Declares the completion registry, `Language`, and scope registry for each supported language, organized by their [identifier](https://code.visualstudio.com/docs/languages/identifiers). These are top-level objects declared by configuring an instance for each configuration schema.
 
 This directory may contain domain-specific utilities to be used by any of the three schema implementations.
+
+In Rust, separate words are combined into a name wherever one can be used. Words that begin another completion, such as `x` in `a + b x my sum`, must be listed in `prefixes.ts` to be excluded.
 
 ## `utils/` — Domain-Agnostic Utilities
 

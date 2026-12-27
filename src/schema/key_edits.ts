@@ -42,14 +42,17 @@ export type LineEdit = {
     readonly text: string
 }
 
-/** The result of a {@link KeyRule}. */
-export type KeyEdit = {
+/** Edits to a document, and where they leave the cursor. */
+export type CursorEdit = {
     /** Sorted by position, and never overlapping. */
     readonly edits: readonly LineEdit[]
 
     /** The offset of the cursor after every edit is applied. */
     readonly cursor: number
+}
 
+/** The result of a {@link KeyRule}. */
+export type KeyEdit = CursorEdit & {
     /** If true, the edits take the place of the key. */
     readonly skipsKey: boolean
 

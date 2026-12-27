@@ -1,13 +1,20 @@
+import { ActionFinisher, Completion } from '@/schema/completions'
 import LanguageInfoService from '@/services/language_info_service'
 import LineLimitService from '@/services/line_limit_service'
+import TextInsertionService from '@/services/text_insertion_service'
 import * as assert from 'assert'
 import { mkdtemp } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
+    CodeAction,
+    CodeActionKind,
     commands,
     ConfigurationTarget,
+    extensions,
     languages,
+    MarkdownString,
+    Range,
     Selection,
     TextEditor,
     Uri,
@@ -31,6 +38,14 @@ async function open(marked: string, language = 'rust'): Promise<TextEditor> {
 /** Waits for the edits and selection changes of the last command to arrive. */
 async function settle(): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 60))
+}
+
+/** Waits for the condition to be met, for up to 2 seconds. */
+async function waitUntil(condition: () => boolean): Promise<void> {
+    const deadline = Date.now() + 2000
+    do {
+        await settle()
+    } while (!condition() && Date.now() < deadline)
 }
 
 /** Returns the text with `|` at the cursor. */
@@ -373,6 +388,124 @@ suite('Editing', () => {
         }
     })
 
+    test('names are combined by a second space', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        for (const [src, keys, expected] of [
+            ['fn f() { a| }', '.one two three  ', 'fn f() { a.one_two_three| }'],
+            ['fn f() { g(a|) }', ',my arg  ', 'fn f() { g(a, my_arg|) }'],
+            // the first two spaces combine the words, and the others begin the next item
+            [
+                'fn f() {\n    g(\n        a,\n        |\n    )\n}',
+                'my arg    b',
+                'fn f() {\n    g(\n        a,\n        my_arg,\n        b|\n    )\n}',
+            ],
+        ]) {
+            assert.strictEqual(await type(src, keys), expected)
+            assert.strictEqual(await typeAtOnce(src, keys), expected)
+        }
+        const editor = await open('fn f() { a.my var | }')
+        await commands.executeCommand('type', { text: 'b' })
+        await settle()
+        assert.strictEqual(read(editor), 'fn f() { a.my var b| }')
+    })
+
+    test('attributes keep the indentation of the line', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        for (const [keys, expected] of [
+            ['mu ', 'impl A {\n    #[must_use]|\n}'],
+            ['il ', 'impl A {\n    #[inline]\n    |\n}'],
+        ]) {
+            assert.strictEqual(await type('impl A {\n    |\n}', keys), expected)
+        }
+    })
+
+    test('the user is told why a completion was not applied', async () => {
+        const running = 'vscode.git-base'
+        await extensions.getExtension(running)!.activate()
+        const { showWarningMessage } = window
+        for (const [extensionId, culprit] of [
+            ['a.missing', 'missing is not installed'],
+            [running, 'git-base cannot refactor this code'],
+        ]) {
+            const editor = await open('let a = 1 x b|')
+            const messages: string[] = []
+            const stub = (message: string) => {
+                messages.push(message)
+                return Promise.resolve(undefined)
+            }
+            Object.assign(window, { showWarningMessage: stub })
+            try {
+                const completion = Completion.newInstance({
+                    preview: new MarkdownString(),
+                    target: new Range(0, 9, 0, 13),
+                    snippet: '',
+                    action: {
+                        extensionId,
+                        kind: 'refactor.extract',
+                        range: new Range(0, 8, 0, 9),
+                        resolver: () => undefined,
+                    },
+                })
+                assert.ok(!(await TextInsertionService.runCompletion(editor, completion)))
+            } finally {
+                Object.assign(window, { showWarningMessage })
+            }
+            await settle()
+            assert.strictEqual(editor.document.getText(), 'let a = 1 x b') // shorthand is kept
+            assert.strictEqual(messages.length, 1)
+            assert.ok(messages[0].includes(culprit), messages[0])
+        }
+    })
+
+    test('a code action is kept even if its result cannot be corrected', async () => {
+        const extensionId = 'vscode.git-base'
+        await extensions.getExtension(extensionId)!.activate()
+        const title = 'Insert text'
+        const provider = languages.registerCodeActionsProvider('rust', {
+            provideCodeActions(): CodeAction[] {
+                const action = new CodeAction(title, CodeActionKind.RefactorExtract)
+                const args = [{ snippet: 'b()' }]
+                action.command = { title, command: 'editor.action.insertSnippet', arguments: args }
+                return [action]
+            },
+        })
+        const finishers: [string, ActionFinisher][] = [
+            [
+                'let a = b()|',
+                () => {
+                    throw new Error('expected by this test')
+                },
+            ],
+            ['let a = |c.b()', () => ({ edits: [{ begin: 8, end: 8, text: 'c.' }], cursor: 8 })],
+        ]
+        try {
+            for (const [expected, finish] of finishers) {
+                const editor = await open('let a = x b|')
+                const completion = Completion.newInstance({
+                    preview: new MarkdownString(),
+                    target: new Range(0, 8, 0, 11),
+                    snippet: '',
+                    action: {
+                        extensionId,
+                        kind: 'refactor.extract',
+                        range: new Range(0, 8, 0, 8),
+                        resolver: e => (e.title === title ? e.command : undefined),
+                        finish,
+                    },
+                })
+                assert.ok(await TextInsertionService.runCompletion(editor, completion))
+                await settle()
+                assert.strictEqual(read(editor), expected)
+            }
+        } finally {
+            provider.dispose()
+        }
+    })
+
     test('types are declared by separate words', async function () {
         if (!canType) {
             this.skip()
@@ -443,7 +576,7 @@ suite('Editing', () => {
             ] as const) {
                 const document = await workspace.openTextDocument(Uri.joinPath(root, path))
                 LineLimitService.get(document)
-                await settle()
+                await waitUntil(() => LineLimitService.get(document) === expected)
                 assert.strictEqual(LineLimitService.get(document), expected, path)
             }
         } finally {

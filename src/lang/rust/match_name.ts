@@ -1,9 +1,11 @@
+import rustGrammar, { CODE_END } from '@/lang/rust/grammar'
 import { inferType } from '@/lang/rust/infer_type'
+import { COMPLETION_PREFIXES } from '@/lang/rust/prefixes'
 import rustLanguage from '@/lang/rust/syntax'
 import rustScopes from '@/lang/rust/scopes'
 import { CompletionContext } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
-import { Token } from '@/schema/syntax'
+import { Token, UnknownTokenKind } from '@/schema/syntax'
 import { toPascalCase, toScreamCase, toSnakeCase } from '@/utils/char_type'
 
 const WORDS = /(?:\p{XID_Continue}+\s+)*\p{XID_Continue}+$/u
@@ -36,6 +38,44 @@ const FIELD_BEGIN: readonly string[] = [
 
 /** Tokens before `const` where it does not declare a constant. */
 const NOT_CONST: readonly string[] = ['ASTERISK', 'OPEN_ANGLE', 'COMMA']
+
+const WORD = /^\p{XID_Continue}+$/u
+
+/** Keywords that may come directly after a name in valid code, so these are never part of one. */
+const AFTER_NAME: ReadonlySet<UnknownTokenKind> = new Set([
+    'AS',
+    'IN',
+    'IF',
+    'ELSE',
+    'FOR',
+    'WHERE',
+])
+
+/** Tokens that the name of a type may directly follow, regardless of the scope. */
+const TYPE_BEGIN: ReadonlySet<UnknownTokenKind> = new Set([
+    'STRUCT',
+    'ENUM',
+    'UNION',
+    'TRAIT',
+    'IMPL',
+    'TYPE',
+    'DYN',
+    'AS',
+    'THIN_ARROW',
+])
+
+/** Scopes where every name is assumed to be that of a type or enum variant. */
+const TYPE_SCOPES: readonly string[] = [
+    'enum',
+    'typeAnno',
+    'typeAlias',
+    'typeArgs',
+    'typeParams',
+    'fnTypeArgs',
+    'fnTypeParams',
+    'returnType',
+    'where',
+]
 
 /** A name written as separate words. */
 export type NameMatch = {
@@ -155,4 +195,98 @@ export function matchItemName(left: string): ItemNameMatch | undefined {
     return rustLanguage.tokenize(name)[0]?.kind === 'ID'
         ? { keyword, name, length: words.length }
         : undefined
+}
+
+/** Any other name written as separate words. */
+export type WordsMatch = {
+    /** The name, formatted according to what it most likely refers to. */
+    readonly name: string
+
+    /** The number of characters between the beginning of the name and the cursor. */
+    readonly length: number
+}
+
+/**
+ * Returns the name formed by two or more words directly before the cursor.
+ *
+ * Unlike {@link matchName}, the name may be used anywhere, instead of only where it is declared.
+ * Since names are never next to each other in valid Rust, ordinary code is not matched.
+ */
+export function matchWords(
+    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
+): WordsMatch | undefined {
+    const left = ctx.left().rest()
+    if (
+        !/\S $/.test(left) ||
+        /^\p{XID_Continue}/u.test(ctx.right().rest()) ||
+        ctx.inScope(['macroRules', 'procMacro'])
+    ) {
+        return undefined
+    }
+    const { docInfo } = ctx
+    const { document, text, tokens } = docInfo
+    const end = document.offsetAt(ctx.cursor.translate(0, -1)) // excludes key-in
+    const endIdx = Token.indexFrom(tokens, end)
+    if (tokens[endIdx - 1]?.end !== end) {
+        return undefined // inside of a comment or string
+    }
+    let startIdx = endIdx
+    while (startIdx > 0 && isPart(startIdx - 1)) {
+        startIdx -= 1
+    }
+    while (startIdx < endIdx && tokens[startIdx].kind !== ('ID' as string)) {
+        startIdx += 1 // keywords before the name, such as `return`
+    }
+    const chunks = tokens.slice(startIdx, endIdx).map(e => text.slice(e.begin, e.end))
+    if (chunks.length < 2 || hasPrefix()) {
+        return undefined
+    }
+    const name = formatName()
+    return rustLanguage.tokenize(name)[0].kind === 'ID'
+        ? { name, length: end + 1 - tokens[startIdx].begin }
+        : undefined
+
+    /** Returns true if the token is a word that may be part of the same name as the next one. */
+    function isPart(idx: number): boolean {
+        const tok = tokens[idx]
+        return (
+            !AFTER_NAME.has(tok.kind) &&
+            WORD.test(text.slice(tok.begin, tok.end)) &&
+            (idx === endIdx - 1 || /^[ \t]+$/.test(text.slice(tok.end, tokens[idx + 1].begin)))
+        )
+    }
+
+    /** Returns true if any of the words begins another completion that uses the ones after it. */
+    function hasPrefix(): boolean {
+        return chunks
+            .slice(0, -1)
+            .some(
+                (e, idx) =>
+                    COMPLETION_PREFIXES.includes(e) &&
+                    CODE_END.includes(tokens[startIdx + idx - 1]?.kind),
+            )
+    }
+
+    function formatName(): string {
+        const prevKind: UnknownTokenKind = tokens[startIdx - 1]?.kind ?? 'UNKNOWN'
+        const isPointer = tokens[startIdx - 2]?.kind === 'ASTERISK' // `*const T`
+        if ((prevKind === 'CONST' && !isPointer) || prevKind === 'STATIC') {
+            return toScreamCase(chunks)
+        }
+        return isType(prevKind) ? toPascalCase(chunks) : toSnakeCase(chunks)
+    }
+
+    function isType(prevKind: UnknownTokenKind): boolean {
+        if (ctx.inScope('useImport')) {
+            return false // most likely a module
+        }
+        // not the nearest to the cursor, since a word such as `type` may begin one
+        const scope = docInfo.selectScopes(tokens[startIdx].begin).at(-1)
+        return (
+            TYPE_BEGIN.has(prevKind) ||
+            TYPE_SCOPES.includes(scope?.kind ?? '') ||
+            (prevKind === 'FOR' && /\bimpl\b/.test(left)) ||
+            (startIdx > 0 && rustGrammar.isOpenAngle(tokens, startIdx - 1))
+        )
+    }
 }

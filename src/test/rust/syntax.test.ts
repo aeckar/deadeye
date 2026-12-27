@@ -27,8 +27,10 @@ function extractKinds(tokens: readonly Token[]): string[] {
     return tokens.map(e => e.kind)
 }
 
+type TypingResult = { readonly tokens: readonly Token[]; readonly kept: number }
+
 /** Returns the tokens after typing each key at `|`, along with how many were kept throughout. */
-function typeKeys(marked: string, keys: string): { tokens: readonly Token[]; kept: number } {
+function typeKeys(marked: string, keys: string): TypingResult {
     const [before, after] = marked.split('|')
     let content = before + after
     const document = { version: 1, getText: () => content } as unknown as TextDocument
