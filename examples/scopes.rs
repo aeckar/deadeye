@@ -127,7 +127,7 @@ unsafe extern "C" fn modifier_extern(a: u32) -> u32 {
 // ---- 10. Closures with a block ----
 
 fn closure_block() -> u32 {
-    let add = |x: u32| { x + 1 };
+    let add = |x: u32| { x + 1 }
     let after = add(1);
     after
 }

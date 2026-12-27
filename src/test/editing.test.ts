@@ -37,12 +37,7 @@ async function type(marked: string, keys: string, language?: string): Promise<st
 
 async function press(marked: string, command: string, language?: string): Promise<string> {
     const editor = await open(marked, language)
-    const { version } = editor.document
     await commands.executeCommand(command)
-    // the command does not wait for its edit
-    for (let idx = 0; idx < 40 && editor.document.version === version; ++idx) {
-        await settle()
-    }
     await settle()
     return read(editor)
 }
@@ -72,6 +67,41 @@ suite('Editing', () => {
             ['fn f() { a(b, c)|; }', 'fn f() { a|; }'],
         ]) {
             assert.strictEqual(await press(src, 'deleteLeft'), expected)
+        }
+    })
+
+    test('consecutive deletions of characters are undone at once', async () => {
+        const src = 'fn f() { abc|def }'
+        for (const [keys, expected] of [
+            ['LLL', [src]],
+            ['RRR', [src]],
+            ['LLRR', ['fn f() { a|def }', src]], // changes direction
+        ] as const) {
+            const editor = await open(src)
+            for (const key of keys) {
+                await commands.executeCommand(key === 'L' ? 'deleteLeft' : 'deleteRight')
+                await settle()
+            }
+            for (const state of expected) {
+                await commands.executeCommand('undo')
+                await settle()
+                assert.strictEqual(read(editor), state, keys)
+            }
+        }
+    })
+
+    test('fast deletions are never lost', async () => {
+        for (const [command, expected] of [
+            ['deleteLeft', '// |b'],
+            ['deleteRight', '// a|'],
+        ]) {
+            const src =
+                command === 'deleteLeft' ? `// ${'a'.repeat(20)}|b` : `// a|${'b'.repeat(20)}`
+            const editor = await open(src)
+            // do not wait between keys
+            await Promise.all(Array.from({ length: 20 }, () => commands.executeCommand(command)))
+            await settle()
+            assert.strictEqual(read(editor), expected)
         }
     })
 
@@ -155,11 +185,15 @@ suite('Editing', () => {
         assert.strictEqual(read(editor), 'fn f() { &[foo]| }')
     })
 
-    test('completions without a trigger are applied immediately', async function () {
+    test('completions are applied immediately only if they have no trigger', async function () {
         if (!canType) {
             this.skip()
         }
-        assert.strictEqual(await type('|', 'x'), 'extern "C|" ')
+        assert.strictEqual(await type('fn f() { | }', 'if  '), 'fn f() { if | {} }')
+        assert.strictEqual(await type('|fn a() {}', 'u'), 'unsafe |fn a() {}')
+        assert.strictEqual(await type('|fn a() {}', 'ucp'), 'pub const unsafe |fn a() {}')
+        assert.strictEqual(await type('|', 'xf '), 'extern "C|" fn ')
+        assert.strictEqual(await type('|', 'x '), 'extern "C|" ')
     })
 
     test('the shorthand is restored if a refactoring is unavailable', async function () {

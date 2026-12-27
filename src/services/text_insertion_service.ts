@@ -7,6 +7,7 @@ import {
 } from '@/schema/completions'
 import DocumentInfoService from '@/services/document_info_service'
 import LanguageInfoService from '@/services/language_info_service'
+import { enqueueKey } from '@/utils/key_queue'
 import {
     CodeAction,
     commands,
@@ -34,9 +35,6 @@ class TextInsertionService {
     private static isActive = false
     private static strategy: CompletionStrategy | null = null
 
-    /** Resolves once every key typed so far has been handled. */
-    private static lastKey: Promise<void> = Promise.resolve()
-
     private static targetDecoration = window.createTextEditorDecorationType({
         borderColor: new ThemeColor('editorInfo.foreground'),
         border: '1px solid',
@@ -61,15 +59,9 @@ class TextInsertionService {
             //
             // Prefer low-level command to `onDidChangeActiveTextEditor` listener
             // for optimal recognition of fast keystroke combos.
-            //
-            // Keys are handled one at a time, since the document and selection
-            // are outdated until the previous key has been inserted.
-            commands.registerCommand('type', (args: { text: string }) => {
-                this.lastKey = this.lastKey
-                    .then(() => this.handleKey(args))
-                    .catch(e => log.error(`Exception while typing: ${e}`))
-                return this.lastKey
-            }),
+            commands.registerCommand('type', (args: { text: string }) =>
+                enqueueKey(() => this.handleKey(args)),
+            ),
             languages.registerHoverProvider('*', {
                 provideHover(_, position) {
                     const strategy = TextInsertionService.strategy

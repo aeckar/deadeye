@@ -29,6 +29,7 @@ export class CompletionRegistry<ScopeKind extends string> extends Map<
         ...families: CompletionFamilyConfig<ScopeKind>[]
     ): CompletionRegistry<ScopeKind> {
         const self = new this<ScopeKind>()
+        self.set('', []) // tested first, since any other match would prevent them from being applied
         for (const cfg of families) {
             const family = CompletionFamily.newInstance(cfg)
             if (!self.has(family.trigger)) {

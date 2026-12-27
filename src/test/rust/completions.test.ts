@@ -66,8 +66,9 @@ function complete(marked: string): string | undefined {
         return undefined
     }
     const { target, snippet } = found.completion
-    const begin = document.offsetAt(target.start)
-    return typed.slice(0, begin) + snippet + typed.slice(keyIdx + 1)
+    const updated = documentOf(typed) // the key is part of the target
+    const begin = updated.offsetAt(target.start)
+    return typed.slice(0, begin) + snippet + typed.slice(updated.offsetAt(target.end))
 }
 
 /** Returns the text to be extracted and its name once the space before `|` is typed. */
@@ -237,5 +238,140 @@ suite('Rust Completions', () => {
         ]) {
             assert.strictEqual(extracted(src), undefined, src)
         }
+    })
+
+    /** Asserts that each completion is applied, or that there is none if `undefined`. */
+    function check(cases: readonly (readonly [string, string | undefined])[]) {
+        for (const [src, expected] of cases) {
+            assert.strictEqual(complete(src), expected, src)
+        }
+    }
+
+    test('names written as separate words are formatted', () => {
+        check([
+            ['fn f() { let my var | }', 'fn f() { let my_var =  }'],
+            ['fn f() { let mut match count | }', 'fn f() { let mut match_count =  }'],
+            ['fn f() { let my var | = 2; }', 'fn f() { let my_var = 2; }'],
+            ['fn f() { let my var |: u8 = 2; }', 'fn f() { let my_var: u8 = 2; }'],
+            ['pub const max size |', 'pub const MAX_SIZE: ${1:usize} = '],
+            ['static mut a b |', 'static mut A_B: ${1:Type} = '],
+            ['fn f(first name |) {}', 'fn f(first_name: ${1:Type}) {}'],
+            ['fn f(a: u8, mut is ok |) {}', 'fn f(a: u8, mut is_ok: ${1:bool}) {}'],
+            ['struct A {\n    pub(crate) a b |\n}', 'struct A {\n    pub(crate) a_b: ${1:Type}\n}'],
+        ])
+    })
+
+    test('names followed by `is` are given a type', () => {
+        check([
+            ['fn f() { let total is| }', 'fn f() { let total: ${1:Type} =  }'],
+            ['fn f() { let my idx is| = 2; }', 'fn f() { let my_idx: ${1:usize} = 2; }'],
+            ['fn f(a is|) {}', 'fn f(a: ${1:Type}) {}'],
+            ['const a is|', 'const A: ${1:Type} = '],
+        ])
+    })
+
+    test('words that are not a name are ignored', () => {
+        check(
+            [
+                'fn f() { let x | }',
+                'fn f() { let is| }',
+                'fn f() { let mut x | }',
+                'fn f() { let 2 b | }',
+                'fn f() { let a = b c | }',
+                'fn f() { // let a b |\n }',
+                'fn f() { a b | }',
+                'pub const unsafe fn |',
+                "fn f(a: &'static str |) {}",
+                'fn f(a: *const T b |) {}',
+                'fn f<const a b |>() {}',
+                'fn f(a: u8 b |) {}',
+                'fn f() { let type is| }',
+            ].map(e => [e, undefined]),
+        )
+    })
+
+    test('functions are declared with modifiers in canonical order', () => {
+        const extern = 'extern "${1:C}"'
+        check([
+            ['f|', 'fn '],
+            ['uxpf|', `pub unsafe ${extern} fn `],
+            ['impl A {\n    pcf|\n}', 'impl A {\n    pub const fn \n}'],
+            ['extern "C" uf|', 'unsafe extern "C" fn '],
+            ['pub(crate) af|', 'pub(crate) async fn '],
+            ['c|fn a() {}', 'const fn a() {}'],
+            ['pub unsafe c|fn a() {}', 'pub const unsafe fn a() {}'],
+            ['caf|', undefined],
+            ['async c|fn a() {}', undefined],
+            ['pub pf|', undefined],
+            ['const|fn a() {}', undefined],
+            ['c|fname', undefined],
+            ['fn a() { f| }', undefined],
+        ])
+    })
+
+    test('if-statements are inserted by two spaces', () => {
+        check([
+            ['fn f() { if  | }', 'fn f() { if $0 {} }'],
+            ['fn f() { g(if  |); }', 'fn f() { g(if $0 {}); }'],
+            ['fn f() { if | }', undefined],
+            ['fn f() { elif  | }', undefined],
+            ['fn f() { if  |a {} }', undefined],
+            ['fn f() { match a { b if  | } }', undefined],
+            ['fn f() { // if  |\n }', undefined],
+        ])
+    })
+
+    test('else blocks are inserted after the enclosing if-statement', () => {
+        const block = (word: string, before = 'b();'): string =>
+            `fn f() {\n    if a {\n        ${before}\n        ${word}\n    }\n}`
+        const start = 'fn f() {\n    if a {\n        b();\n'
+        check([
+            [block('else|'), start + '    } else {\n    \t$0\n    }\n}'],
+            [block('elif|'), start + '    } else if $1 {\n    \t$0\n    }\n}'],
+            [block('else|', 'if b {}'), undefined], // belongs to the inner statement
+            ['fn f() {\n    loop {\n        else|\n    }\n}', undefined],
+            ['fn f() {\n    if a {\n    } else {\n        elif|\n    }\n}', undefined],
+            ['fn f() {\n    if a {\n        elif|\n        b();\n    }\n}', undefined],
+            ['fn f() { if a { elif| } }', undefined],
+            [
+                'if a {\n} else if b {\n    elif|\n}',
+                'if a {\n} else if b {\n} else if $1 {\n\t$0\n}',
+            ],
+        ])
+    })
+
+    test('types and literals are expanded according to scope', () => {
+        check([
+            ['fn f(a: vecof|) {}', 'fn f(a: Vec<$0>) {}'],
+            ['fn f() -> string| {}', 'fn f() -> String {}'],
+            ['fn f(a: Vec<setof|>) {}', 'fn f(a: Vec<HashSet<$0>>) {}'],
+            ['fn f() { let a = vecof|; }', 'fn f() { let a = vec![$0]; }'],
+            ['fn f() { g(bsof|); }', 'fn f() { g(b"$0"); }'],
+            ['fn f() { let a = string|; }', undefined],
+            ['fn f() { my_sof|; }', undefined],
+            ['fn f() { "sof|"; }', undefined],
+            ['fn f(string|: u8) {}', undefined],
+        ])
+    })
+
+    test('items are declared at the top level', () => {
+        check([
+            ['i|', 'impl '],
+            ['pi|', undefined],
+            ['pt|', 'pub type '],
+            ['plc|', 'pub const '],
+            ['ls|', 'static '],
+            ['lsm|', 'static mut '],
+            ['plsm|', 'pub static mut '],
+            ['m|', 'macro_rules! '],
+            ['l|', undefined],
+            ['lm|', undefined],
+            ['fn f() {\n    l|\n}', 'fn f() {\n    let \n}'],
+            ['fn f() {\n    g();\n    lm|', 'fn f() {\n    g();\n    let mut '], // not closed yet
+            ['s|', 'struct '],
+            ['x|', 'extern "${1:C}" '],
+            ['fn f() {\n    g();\n    x|', undefined], // not closed yet
+            ['derive|', '#[derive(${1:Debug, PartialEq})]\n'],
+        ])
     })
 })

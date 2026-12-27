@@ -4,11 +4,15 @@ import {
     functionNameBefore,
 } from '@/lang/rust/extract_function'
 import { extractRustTargetReversed } from '@/lang/rust/extract_target'
+import { matchHeader } from '@/lang/rust/match_header'
+import { matchName } from '@/lang/rust/match_name'
 import rustScopes from '@/lang/rust/scopes'
-import { Completion, CompletionRegistry } from '@/schema/completions'
+import { Completion, CompletionContext, CompletionRegistry } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
+import { Token } from '@/schema/syntax'
 import Tape from '@/tape'
 import { md } from '@/utils/diagnostics'
+import { reverse } from '@/utils/strings'
 import { rangeBefore } from '@/utils/vscode'
 import { Range } from 'vscode'
 
@@ -28,133 +32,8 @@ const builtins = /str|bool|char|[ui](?:8|16|32|64|128|size)|f(?:32|64)/g
 // .ino = is negative one
 // .inno = is not negative one
 
-// const subsitutitons: CompletionSingle[] = [
-//     {
-//         title: md`
-// Inserts a byte-string literal
-//         `,
-//         target: 'bsof',
-//         snippet: 'b"$0"',
-//     },
-//     {
-//         title: md`
-// Inserts a byte-character literal
-//         `,
-//         target: 'bcof',
-//         snippet: "b'$0'",
-//     },
-//     {
-//         title: md`
-// Inserts a string literal
-//         `,
-//         target: 'sof',
-//         snippet: '"$0"',
-//     },
-//     {
-//         title: md`
-// Inserts a character literal
-//         `,
-//         target: 'cof',
-//         snippet: "'$0'",
-//     },
-//     {
-//         title: md`
-// Inserts an empty vector
-//         `,
-//         target: 'vec',
-//         snippet: 'vec![$0]',
-//     },
-//     {
-//         title: md`
-// Inserts a String type
-//         `,
-//         target: 'string',
-//         snippet: 'String',
-//     },
-//     {
-//         title: md`
-// Inserts a \`HashMap\` type
-//         `,
-//         target: 'mapof',
-//         snippet: 'HashMap<$0,>',
-//     },
-//     {
-//         title: md`
-// Inserts a \`Vec\` type
-//         `,
-//         target: 'vecof',
-//         snippet: 'Vec<$0>',
-//     },
-//     {
-//         title: md`
-// Inserts a \`HashSet\` type
-//         `,
-//         target: 'setof',
-//         snippet: 'HashSet<$0>',
-//     },
-//     {
-//         title: md`
-// Inserts an attribute
-//         `,
-//         target: 'prm',
-//         snippet: '#[$0]',
-//     },
-//     {
-//         title: md`
-// Prefixes fn with pub
-//         `,
-//         target: 'p |fn',
-//         snippet: 'pub fn $0',
-//     },
-//     {
-//         title: md`
-// Prefixes fn with extern
-//         `,
-//         target: 'x |fn',
-//         snippet: 'extern "${1:C}" fn $0',
-//     },
-//     {
-//         title: md`
-// Prefixes fn with const
-//         `,
-//         target: 'c |fn',
-//         snippet: 'const fn $0',
-//     },
-//     {
-//         title: md`
-// Prefixes struct with pub
-//         `,
-//         target: 'p |struct',
-//         snippet: 'pub struct $0',
-//     },
-//     {
-//         title: md`
-// Prefixes enum with pub
-//         `,
-//         target: 'p |enum',
-//         snippet: 'pub enum $0',
-//     },
-//     {
-//         title: md`
-// Inserts a derive attribute
-//         `,
-//         target: 'prm |..',
-//         snippet: '#[derive(${1:Debug, PartialEq})]\\n$0',
-//     },
-// ];
-
 // Elements with no identation from start of line need not have their scope checked,
 // as we can assume they are top-level
-
-// ['ls', 'static'], // `mut ` comes after
-
-// first in line, top-level or struct/enum scope
-// ['t', 'type'],
-// ['lc', 'const'],
-// ['a', '#[$0]'],
-
-// non-exportable top-level elements
-// nonPubItems: new Map([['i', 'impl$0']]),
 
 // lifetimes(flags) {
 //     return (
@@ -270,303 +149,172 @@ grey squiggly when left of scope marker to show help
 //todo configuration for type preferences, also docs for thee
 
 const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScopes>>(
-    // todo: disabled, since it rewrites ordinary code
-    // - `isPart` must stay bound to its `IdRule`
-    // - the target must cover every chunk, not only the length of the formatted name
-    // {
-    //     docs: md`
-    //         Formats identifier chunks and begins a type annotation.
-    //
-    //         \`let this my var \` → \`let this_my_var:\`
-    //
-    //         **Constraints:**
-    //
-    //         - Nearest scope is one of the following
-    //             - \`fnParams\`, \`closureParams\`, \`struct\`,
-    //     `,
-    //     minLookbehind: 1,
-    //     trigger: ' ',
-    //     resolver(ctx) {
-    //         if (!ctx.isNearestScope(['fnParams', 'closureParams', 'struct'])) {
-    //             return undefined
-    //         }
-    //         const tape = ctx.left().reversed()
-    //         if (!tape.consumeAt(' ')) {
-    //             return undefined
-    //         }
-    //         const { language } = ctx.docInfo.langInfo
-    //         const chunks = tape.consumeChunks(language.idRule.isPart).map(reverse)
-    //         if (chunks.length === 0) {
-    //             return undefined
-    //         }
-    //         const id = toSnakeCase(chunks)
-    //         const infer = inferType(chunks)
-    //         const snippet = `${id}: ${infer ? `\${1:${infer}}` : ''}`
-    //         return Completion.newInstance({
-    //             preview: md`Insert \`${snippet}\`.`,
-    //             target: rangeBefore(ctx.cursor, id.length + ' '.length),
-    //             snippet,
-    //         })
-    //     },
-    // },
-    // todo: disabled, since it rewrites ordinary code
-    // - `isPart` must stay bound to its `IdRule`
-    // - must match in `binding` and `constBinding`, since `assignment` begins after the name
-    // - needs a trigger, since the empty one consumes whichever key comes next
-    // {
-    //     docs: md`
-    //         Formats identifier chunks and begins an assignment.
-    //
-    //         \`const one two three \` → \`const ONE_TWO_THREE = \`
-    //
-    //         **Constraints:**
-    //
-    //         - Nearest scope is \`assignment\`
-    //     `,
-    //     minLookbehind: 1,
-    //     trigger: '',
-    //     resolver(ctx) {
-    //         if (!ctx.isNearestScope('assignment')) {
-    //             return undefined
-    //         }
-    //         const tape = ctx.left().reversed()
-    //         const { language } = ctx.docInfo.langInfo
-    //         const { tokens } = ctx.docInfo
-    //         const chunks = tape.consumeChunks(language.idRule.isPart).map(reverse)
-    //         if (chunks.length === 0) {
-    //             return undefined
-    //         }
-    //         let id: string
-    //         const marker = tokens[ctx.nearestScope!.markerTokenPos].tag
-    //         if (
-    //             marker === language.tagForKind('CONST') ||
-    //             marker === language.tagForKind('STATIC')
-    //         ) {
-    //             id = toScreamCase(chunks)
-    //         } else {
-    //             id = toSnakeCase(chunks)
-    //         }
-    //         const snippet = `${id} = `
-    //         return Completion.newInstance({
-    //             preview: md`Insert \`${snippet}\`.`,
-    //             target: rangeBefore(ctx.cursor, tape.pos),
-    //             snippet,
-    //         })
-    //     },
-    // },
-    // todo: disabled, since it rewrites ordinary code
-    // - `isPart` must stay bound to its `IdRule`
-    // - must match in `binding` and `constBinding`, since `assignment` begins after the name
-    // - the documentation and the snippet disagree: one adds a type, the other a value
-    // {
-    //     docs: md`
-    //         Begins a type annotation.
-    //
-    //         \`let this_my_var = 2 \` → \`let this_my_var: /* stop here */ = 2\`
-    //
-    //         **Constraints:**
-    //
-    //         - Nearest scope is \`assignment\`
-    //     `,
-    //     minLookbehind: 1,
-    //     trigger: ' ',
-    //     resolver(ctx) {
-    //         if (!ctx.isNearestScope('assignment')) {
-    //             return undefined
-    //         }
-    //         const tape = ctx.left().reversed()
-    //         const { language } = ctx.docInfo.langInfo
-    //         const { tokens } = ctx.docInfo
-    //         const chunks = tape.consumeChunks(language.idRule.isPart).map(reverse)
-    //         if (chunks.length === 0 || chunks.at(-1)!.toLowerCase() !== 'is') {
-    //             return undefined
-    //         }
-    //         chunks.length -= 1 // remove `is`
-    //         let id: string
-    //         const marker = tokens[ctx.nearestScope!.markerTokenPos].tag
-    //         if (marker === language.tagForKind('CONST')) {
-    //             id = toScreamCase(chunks)
-    //         } else {
-    //             id = toSnakeCase(chunks)
-    //         }
-    //         return Completion.newInstance({
-    //             preview: md`Insert \`${id} = \`.`,
-    //             target: rangeBefore(ctx.cursor, tape.pos),
-    //             snippet: id + ' = ',
-    //         })
-    //     },
-    // },
-    // {
-    //     docs: md``,
-    //     minLookbehind: 1,
-    //     trigger: '',
-    //     resolver(ctx) {},
-    // },
-    // {
-    //     docs: md``,
-    //     minLookbehind: 1,
-    //     resolver(ctx) {
-    //         const left = ctx.left().reversed();
-    //         const right = ctx.right();
-    //         if (!right.consumeAt('fn')) {
-    //             return undefined;
-    //         }
-    //     },
-    // },
-    // {
-    //     // be lax with scoping rules to allow for move to before `fn` while still typing signature
-    //     docs: md`
-    //         Adds a modifier to a function.
+    {
+        docs: md`
+            Formats a name written as separate words, and begins a type annotation or assignment.
 
-    //         \`c/* start here */f\` → \`const /* stop here */fn \`
+            \`let my var  \` → \`let my_var = \`
 
-    //         Enforces canonical modifier order
-    //         (\`pub\` → \`const\`/\`async\` → \`unsafe\` → \`extern\`).
+            \`const max size  \` → \`const MAX_SIZE: usize = \`
 
-    //         **Errors:**
+            \`fn f(first name  \` → \`fn f(first_name: Type\`
 
-    //         - \`c\` and \`a\` flags are both passed (\`const async fn\` is not valid Rust)
-    //     `,
-    //     trigger: '',
-    //     minLookbehind: 1,
-    //     resolver(ctx) {
-    //         const tape = ctx.left().reversed()
-    //         if (tape.isExhausted()) {
-    //             return undefined
-    //         }
-    //         const right = ctx.right()
-    //         if (!right.consumeAt('fn')) {//fixme
-    //             return undefined
-    //         }
-    //         const expansion = tape.consumeMatch({
-    //             p: 'pub',
-    //             c: 'const',
-    //             a: 'async',
-    //             u: 'unsafe',
-    //             x: 'extern "$0"',
-    //         })
-    //         if (!expansion) {
-    //             return undefined
-    //         }
+            Triggered by a second space, since words are separated by spaces.
 
-    //         let [_, kword] = expansion
-    //         return Completion.newInstance({
-    //             preview: md`Insert \`${kword} \` before \`fn\`.`,
-    //             target: rangeBefore(ctx.cursor, 1),
-    //             snippet: kword + ' ',
-    //             errors:
-    //         })
-    //     },
-    // },
-    // {
-    //     docs: md`
-    //         Declares a function.
+            To always add a type, end the name with \`is\`, which can also follow a single word
+            and only needs a single space: \`let total is \` → \`let total: Type = \`.
 
-    //         \`f \` → \`extern "C" fn \`
+            **Constraints:**
 
-    //         | Flag | Expansion                         |
-    //         | :--- | :-------------------------------- |
-    //         | p    | <u>p</u>ub                        |
-    //         | c    | <u>c</u>onst                      |
-    //         | a    | <u>a</u>sync                      |
-    //         | u    | <u>u</u>nsafe                     |
-    //         | x    | e<u>x</u>tern "/\* stop here \*/" |
+            - One of the following:
+                - After \`let\`, \`const\` or \`static\`
+                - Nearest scope is \`fnParams\`, \`closureParams\`, \`struct\` or \`enumEntryStruct\`
+            - Two or more words, unless followed by \`is\`
+        `,
+        minLookbehind: 'a b '.length,
+        trigger: ' ',
+        resolver(ctx) {
+            const found = matchName(ctx)
+            if (!found) {
+                return undefined
+            }
+            const { name, type, length, isBinding, needsType, isTyped } = found
+            const right = ctx.right().rest()
+            const next = right.trimStart()[0]
+            if (isTyped && next === ':') {
+                return undefined
+            }
+            let snippet = name
+            if (next !== ':' && (isTyped || needsType || !isBinding)) {
+                snippet += `: \${1:${type}}`
+            }
+            if (isBinding && next !== ':') {
+                // may be used to format the name of an existing variable
+                if (next !== '=') {
+                    snippet += ' = '
+                } else if (right[0] === next) {
+                    snippet += ' '
+                }
+            }
+            return Completion.newInstance({
+                preview: md`Insert \`${snippet}\`.`,
+                target: rangeBefore(ctx.cursor, length),
+                snippet,
+            })
+        },
+    },
+    {
+        docs: md`
+            Declares a function.
 
-    //         Enforces canonical modifier order
-    //         (\`pub\` → \`const\`/\`async\` → \`unsafe\` → \`extern\`).
+            \`pxf \` → \`pub extern "/* placeholder */" fn \`
 
-    //         **Basic form:** \`f\`
-    //         **Constraints:**
+            | Flag | Expansion                         |
+            | :--- | :-------------------------------- |
+            | p    | <u>p</u>ub                        |
+            | c    | <u>c</u>onst                      |
+            | a    | <u>a</u>sync                      |
+            | u    | <u>u</u>nsafe                     |
+            | x    | e<u>x</u>tern "/* placeholder */" |
 
-    //         - Only word in line
-    //         - In any of the following scopes:
-    //             - Top-level
-    //             - \`impl\`
-    //             - \`mod\`
-    //             - \`trait\`
+            Modifiers that are already written are kept, and all are put in canonical order
+            (\`pub\` → \`const\`/\`async\` → \`unsafe\` → \`extern\`).
 
-    //         **Errors:**
+            **Basic form/Terminator:** \`f\`
 
-    //         - \`c\` and \`a\` flags are both passed (\`const async fn\` is not valid Rust)
-    //         - aa i
-    //     `,
-    //     minLookbehind: 'f'.length,
-    //     scopeSelectorPool: [[], ['...impl'], ['...mod'], ['...trait']],
-    //     resolver(ctx) {
-    //         const tape = ctx.left().reversed();
-    //         if (!tape.consumeAt('f')) {
-    //             return undefined;
-    //         }
-    //         const flags = tape.consumeFlags(ctx.cursor, {
-    //             p: 'pub ',
-    //             c: 'const ',
-    //             a: 'async ',
-    //             u: 'unsafe ',
-    //             x: 'extern "$0" ',
-    //         });
-    //         if (!flags) {
-    //             return undefined;
-    //         }
-    //         let errors: Range[] = [];
-    //         let causes: string[] = [];
-    //         if (flags.has('c') && flags.has('a')) {
-    //             errors.push(flags.get('c')!.range);
-    //             errors.push(flags.get('a')!.range);
-    //             causes.push(
-    //                 errorHtml('`c` + `a`: `const async fn` is invalid'),
-    //             );
-    //         }
-    //         // todo: make sure each flag agrees with context, or add to errors
-    //         let snippet = '';
-    //         for (const key of ['p', 'c', 'a', 'u', 'x'] as const) {
-    //             if (flags.has(key)) {
-    //                 snippet += flags.get(key);
-    //             }
-    //         }
-    //         snippet += 'fn ';
-    //         const diagnostics = causes.map(e => '\n\n' + e).join('');
-    //         return Completion.newInstance({
-    //             preview: md`Insert \`${snippet}\`.${diagnostics}`,
-    //             target: rangeBefore(ctx.cursor, flags.size + 'f'.length),
-    //             errors,
-    //             snippet,
-    //         });
-    //     },
-    // },
-    //     {
-    //         // Would consider changing this to `i`, but would clash with iterator variables
-    //         docs: md`
-    //             Inserts an if-statement.
+            **Constraints:**
 
-    //             \`if \` → \`if /* stop here */ {}\`
+            - Nearest scope is \`impl\`, \`mod\` or \`trait\`, or in top-level scope
+            - Only modifiers before it in line
+            - \`c\` and \`a\` are not combined, since \`const async fn\` is not valid Rust
+        `,
+        minLookbehind: 'f'.length,
+        trigger: ' ',
+        resolver(ctx) {
+            return /^fn\b/.test(ctx.right().rest()) ? undefined : completeHeader(ctx)
+        },
+    },
+    {
+        docs: md`
+            Adds a modifier to a function.
 
-    //             **Constraints:**
+            \`c/* start here */fn\` → \`const /* stop here */fn\`
 
-    //             - Whole word
-    //         `,
-    //         minLookbehind: 'if'.length,
-    //         resolver(ctx) {
-    //             const tape = ctx.left().reversed();
-    //             if (!tape.consumeAt('fi') || isLetter(tape.cur() ?? ' ')) {
-    //                 return undefined;
-    //             }
-    //             return Completion.newInstance({
-    //                 preview: md`
-    // Insert \`if\` block, then move to conditional.
-    //                 `,
-    //                 target: rangeBefore(ctx.cursor, 'if'.length),
-    //                 snippet: 'if $0 {}',
-    //             });
-    //         },
-    //     },
+            | Flag | Expansion                         |
+            | :--- | :-------------------------------- |
+            | p    | <u>p</u>ub                        |
+            | c    | <u>c</u>onst                      |
+            | a    | <u>a</u>sync                      |
+            | u    | <u>u</u>nsafe                     |
+            | x    | e<u>x</u>tern "/* placeholder */" |
+
+            Modifiers that are already written are kept, and all are put in canonical order
+            (\`pub\` → \`const\`/\`async\` → \`unsafe\` → \`extern\`).
+
+            Applied immediately, so multiple modifiers can be added by typing one flag after another.
+
+            **Constraints:**
+
+            - Directly before \`fn\`
+            - Nearest scope is \`impl\`, \`mod\` or \`trait\`, or in top-level scope
+            - Only modifiers before it in line
+            - \`c\` and \`a\` are not combined, since \`const async fn\` is not valid Rust
+        `,
+        minLookbehind: 'p'.length,
+        trigger: '',
+        resolver(ctx) {
+            return /^fn\b/.test(ctx.right().rest()) ? completeHeader(ctx) : undefined
+        },
+    },
+    {
+        // Would consider changing this to `i`, but would clash with iterator variables
+        docs: md`
+            Inserts an if-statement.
+
+            \`if  \` → \`if /* stop here */ {}\`
+
+            Applied as soon as a second space is typed, so that a single one can still be used
+            to write the condition by hand.
+
+            **Constraints:**
+
+            - Whole word
+            - Last word in line, except for closing brackets
+            - Nearest scope is not \`match\`, where \`if\` begins a guard
+        `,
+        minLookbehind: 'if  '.length,
+        trigger: '',
+        resolver(ctx) {
+            if (!/(?:^|[^\p{XID_Continue}])if {2}$/u.test(ctx.left().rest())) {
+                return undefined
+            }
+            const tape = ctx.left().reversed()
+            tape.pos += 'if  '.length
+            const { document, tokens } = ctx.docInfo
+            const begin = document.offsetAt(ctx.cursor.translate(0, -tape.pos))
+            const tok = tokens[Token.findNearest(tokens, begin, 'right')]
+            if (
+                tok?.kind !== 'IF' ||
+                tok.begin !== begin || // inside of a comment or string
+                ctx.isNearestScope('match') ||
+                !/^[\s)\]};,]*$/.test(ctx.right().rest())
+            ) {
+                return undefined
+            }
+            return Completion.newInstance({
+                preview: md`
+Insert \`if\` block, then move to conditional.
+                `,
+                target: rangeBefore(ctx.cursor, 'if  '.length),
+                snippet: 'if $0 {}',
+            })
+        },
+    },
     {
         docs: md`
             Declares a variable.
 
             \`lm \` → \`let mut \`
-
-            When in the top-level scope, declares a \`static\` variable.
-            Else, declares a variable using \`let\`.
 
             **Basic form:** \`l\`
 
@@ -576,7 +324,7 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
 
             **Constraints:**
 
-            - Nearest scope is \`fn\` or \`declMacro\`, or in top-level scope
+            - Nearest scope is \`fn\` or \`declMacro\`, or none if indented
             - Only word in line
         `,
         minLookbehind: 'l'.length,
@@ -586,7 +334,11 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
                 return undefined
             }
             const tape = ctx.left()
-            tape.consumeWs()
+            const indent = tape.consumeWs()
+            if (!ctx.nearestScope && !indent) {
+                // if indented, is likely in a function that is not closed yet, which has no scope
+                return undefined
+            }
             if (!tape.consumeAt('l')) {
                 return undefined
             }
@@ -603,56 +355,71 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
             })
         },
     },
-    // todo: disabled, since it rewrites ordinary code
-    // - must only match a whole word that is first in its line
-    // - must find the enclosing `if`, and insert after its block instead of replacing the line
-    // {
-    //     docs: md`
-    //         Inserts an \`else\` block or \`else if\` block after the enclosing \`if\` statement.
-    //
-    //         ~~~
-    //         if {
-    //             ...
-    //             elif//← press trigger to expand!
-    //         }
-    //         ~~~
-    //
-    //         →
-    //
-    //         ~~~
-    //         if {
-    //             ...
-    //         } else if {
-    //             //← stop here
-    //         }
-    //         ~~~
-    //
-    //         **Basic forms:** \`else\`, \`elif\`
-    //
-    //         **Constraints:**
-    //
-    //         - In an if-statement
-    //         - \`if\` keyword not farther than \`MAX_LINE_SEEK\` lines away
-    //     `,
-    //     minLookbehind: 4,
-    //     trigger: ' ',
-    //     resolver(ctx) {
-    //         const tape = ctx.left().reversed()
-    //         const includeIf = tape.isAt('file')
-    //         if (!includeIf && !tape.isAt('esle')) {
-    //             return undefined
-    //         }
-    //         //todo
-    //         return Completion.newInstance({
-    //             preview: md`
-    // Insert \`else\` block after current \`if\` block, then move there.
-    //             `,
-    //             target: rangeBefore(ctx.cursor), //todo include previous newline as well
-    //             insertAt: after(ctx.cursor),
-    //             snippet: includeIf ? ' else if {\n$0\n}' : ' else {\n$0\n}',
-    //         })
-    //     },
-    // },
+    {
+        docs: md`
+            Inserts an \`else\` block or \`else if\` block after the enclosing \`if\` statement.
+
+            ~~~
+            if a {
+                ...
+                elif//← press trigger to expand!
+            }
+            ~~~
+
+            →
+
+            ~~~
+            if a {
+                ...
+            } else if /* stop here */ {
+            }
+            ~~~
+
+            **Basic forms:** \`else\`, \`elif\`
+
+            **Constraints:**
+
+            - Nearest scope is the block of an \`if\` or \`else if\`
+            - Only word in line, and last in the block
+            - For \`else\`, not directly after another block, which it could belong to
+        `,
+        minLookbehind: 'else'.length,
+        trigger: ' ',
+        resolver(ctx) {
+            const form = ctx.left().rest().trim()
+            const scope = ctx.nearestScope
+            if ((form !== 'else' && form !== 'elif') || !scope) {
+                return undefined
+            }
+            const { document, text, tokens, context } = ctx.docInfo
+            const isElseIf =
+                scope.kind === 'else' && tokens[scope.markerTokenPos + 1]?.kind === 'IF'
+            if ((scope.kind !== 'conditional' && !isElseIf) || text[scope.end] !== '}') {
+                return undefined
+            }
+            const end = document.offsetAt(ctx.cursor.translate(0, -1)) // excludes key-in
+            const rest = text.slice(end, scope.end)
+            const outer = rest.slice(rest.lastIndexOf('\n') + 1)
+            if (rest.trim() || !rest.includes('\n')) {
+                return undefined
+            }
+            if (form === 'else') {
+                const begin = end - 'els'.length
+                const before = tokens[Token.findNearest(tokens, begin, 'left') - 1]
+                const after = tokens.find(e => e.begin > scope.end)
+                if (before?.kind === 'CLOSE_CURLY' || after?.kind === 'ELSE') {
+                    return undefined
+                }
+            }
+            const header = form === 'else' ? 'else' : 'else if $1'
+            return Completion.newInstance({
+                preview: md`Insert \`${form}\` block after current \`if\` block, then move there.`,
+                // begins at the margin, so that the snippet is not indented any further
+                target: new Range(ctx.cursor.with({ character: 0 }), context.pos(scope.end + 1)),
+                snippet: `${outer}} ${header} {\n${outer}\t$0\n${outer}}`,
+            })
+        },
+    },
     {
         docs: md`
             Inserts a top-level element marker.
@@ -661,10 +428,15 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
 
             Elements can be made public by prefixing the completion with \`p\`.
             Macros with \`p\` are declared as \`#[macro_export]\`, and are hoisted
-            to the top-level scope of the parent crate.
+            to the top-level scope of the parent crate. \`impl\` cannot be made public.
 
             | Basic Form/Terminator | Expansion    |
             | :-------------------- | :----------- |
+            | i                     | impl         |
+            | t                     | type         |
+            | lc                    | const        |
+            | ls                    | static       |
+            | lsm                   | static mut   |
             | u                     | use          |
             | s                     | struct       |
             | e                     | enum         |
@@ -683,6 +455,11 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
             }
             const tape = ctx.left().reversed()
             const type = tape.consumeMatch({
+                [reverse('lc')]: 'const', // before any form it ends with
+                [reverse('ls')]: 'static',
+                [reverse('lsm')]: 'static mut',
+                i: 'impl',
+                t: 'type',
                 u: 'use',
                 s: 'struct',
                 e: 'enum',
@@ -697,6 +474,9 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
                 return undefined
             }
             const [form, kword] = type
+            if (pub && form === 'i') {
+                return undefined
+            }
             if (pub && form === 'm') {
                 // since we are at the margin, no need to prepend indent
                 pub = '#[macro_export]\n'
@@ -769,23 +549,23 @@ Wrap as slice type.
         docs: md`
             Inserts an \`extern\` modifier to declare functions from FFI.
 
-            \`x\` → \`unsafe extern "/* placeholder */" /* stop here */\`
+            \`x \` → \`unsafe extern "/* placeholder */" /* stop here */\`
 
             For more info, see https://doc.rust-lang.org/std/keyword.extern.html.
 
             **Constraints:**
 
             - Top-level scope
-            - Only word in line
+            - Only word in line, without indentation
         `,
         minLookbehind: 'x'.length,
-        trigger: '',
+        trigger: ' ',
         resolver(ctx) {
             if (ctx.nearestScope) {
                 return undefined
             }
+            // not indented, since there is also no scope in a function that is not closed yet
             const tape = ctx.left()
-            tape.consumeWs()
             if (!tape.consumeAt('x') || !tape.isExhausted()) {
                 return undefined
             }
@@ -999,6 +779,106 @@ Inserts \`println!("$0")\`.
     },
     {
         docs: md`
+            Inserts a \`#[derive()]\` attribute.
+
+            \`derive \` → \`#[derive(/* placeholder */)]\`
+
+            **Constraints:**
+
+            - Only word in line
+        `,
+        minLookbehind: 'derive'.length,
+        trigger: ' ',
+        resolver(ctx) {
+            if (ctx.left().rest().trim() !== 'derive' || ctx.right().rest().trim()) {
+                return undefined
+            }
+            return Completion.newInstance({
+                preview: md`
+Insert \`#[derive()]\`.
+                `,
+                target: rangeBefore(ctx.cursor, 'derive'.length),
+                snippet: '#[derive(${1:Debug, PartialEq})]\n',
+            })
+        },
+    },
+    {
+        docs: md`
+            Inserts a common type.
+
+            \`x: vecof \` → \`x: Vec</* stop here */>\`
+
+            | Shorthand | Expansion     |
+            | :-------- | :------------ |
+            | string    | \`String\`      |
+            | vecof     | \`Vec<>\`       |
+            | mapof     | \`HashMap<, >\` |
+            | setof     | \`HashSet<>\`   |
+
+            **Constraints:**
+
+            - Whole word
+            - Nearest scope is \`typeAnno\`, \`returnType\`, \`typeArgs\`, \`fnTypeArgs\` or
+              \`typeAlias\`
+        `,
+        minLookbehind: 'vecof'.length,
+        trigger: ' ',
+        resolver(ctx) {
+            const scopes = [
+                'typeAnno',
+                'returnType',
+                'typeArgs',
+                'fnTypeArgs',
+                'typeAlias',
+            ] as const
+            if (!ctx.isNearestScope(scopes)) {
+                return undefined
+            }
+            return substituteWord(ctx, {
+                string: 'String',
+                vecof: 'Vec<$0>',
+                mapof: 'HashMap<$1, $0>',
+                setof: 'HashSet<$0>',
+            })
+        },
+    },
+    {
+        docs: md`
+            Inserts a literal.
+
+            \`bsof \` → \`b"/* stop here */"\`
+
+            | Shorthand | Expansion |
+            | :-------- | :-------- |
+            | sof       | \`""\`      |
+            | cof       | \`''\`      |
+            | bsof      | \`b""\`     |
+            | bcof      | \`b''\`     |
+            | vecof     | \`vec![]\`  |
+
+            **Constraints:**
+
+            - Whole word
+            - Nearest scope is not a type, parameters, or fields
+        `,
+        minLookbehind: 'sof'.length,
+        trigger: ' ',
+        resolver(ctx) {
+            const { nearestScope } = ctx
+            if (!nearestScope || /^type|Type|Params$|^struct$|^enum/.test(nearestScope.kind)) {
+                return undefined
+            }
+            return substituteWord(ctx, {
+                sof: '"$0"',
+                cof: "'$0'",
+                bsof: 'b"$0"',
+                bcof: "b'$0'",
+                vecof: 'vec![$0]',
+            })
+        },
+    },
+    {
+        docs: md`
             Extracts the code before the shorthand into a function, using rust-analyzer.
 
             \`let total = price * qty x line total  \` → \`let total = line_total(price, qty)\`
@@ -1050,5 +930,48 @@ Inserts \`println!("$0")\`.
         },
     },
 )
+
+/** Expands the function modifiers before the cursor, if functions can be declared there. */
+function completeHeader(
+    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
+): Completion | undefined {
+    if (!ctx.isNearestScope(['impl', 'mod', 'trait']) && ctx.nearestScope) {
+        return undefined
+    }
+    const left = ctx.left().rest()
+    const snippet = matchHeader(left, ctx.right().rest())
+    if (snippet === undefined) {
+        return undefined
+    }
+    return Completion.newInstance({
+        preview: md`Insert \`${snippet}\`.`,
+        target: rangeBefore(ctx.cursor, left.trimStart().length),
+        snippet,
+    })
+}
+
+/** Replaces the whole word before the cursor with its snippet, if it has one. */
+function substituteWord(
+    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
+    pool: Readonly<Record<string, string>>,
+): Completion | undefined {
+    const { document, tokens } = ctx.docInfo
+    const word = /\p{XID_Continue}+$/u.exec(ctx.left().rest())?.[0]
+    if (word === undefined || !Object.hasOwn(pool, word)) {
+        return undefined
+    }
+    const begin = document.offsetAt(ctx.cursor.translate(0, -word.length))
+    if (ctx.nearestScope && begin < ctx.nearestScope.begin) {
+        return undefined // directly before the scope, such as the name in `a: u8`
+    }
+    if (tokens[Token.findNearest(tokens, begin, 'right')]?.begin !== begin) {
+        return undefined // inside of a comment or string
+    }
+    return Completion.newInstance({
+        preview: md`Insert \`${pool[word]}\`.`,
+        target: rangeBefore(ctx.cursor, word.length),
+        snippet: pool[word],
+    })
+}
 
 export default rustCompletions

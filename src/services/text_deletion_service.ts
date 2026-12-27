@@ -1,9 +1,18 @@
 import { Token } from '@/schema/syntax'
 import DocumentInfoService from '@/services/document_info_service'
 import Tape from '@/tape'
+import { enqueueKey } from '@/utils/key_queue'
 import { Direction } from '@/utils/strings'
 import { DocumentContext } from '@/utils/vscode'
-import { commands, ExtensionContext, TextEditor } from 'vscode'
+import { commands, ExtensionContext, TextDocument, TextEditor, window } from 'vscode'
+
+/** @see {@link TextDeletionService.applyCaretDelete} */
+type CaretDelete = {
+    readonly document: TextDocument
+    readonly version: number
+    readonly cursor: number
+    readonly direction: Direction
+}
 
 /**
  * # Implementation
@@ -16,6 +25,10 @@ import { commands, ExtensionContext, TextEditor } from 'vscode'
  */
 class TextDeletionService {
     private static isActive = false
+
+    /** The state after the last single-character deletion, used to undo consecutive ones at once. */
+    private static lastCaretDelete: CaretDelete | null = null
+
     private constructor() {}
 
     static async start(ctx: ExtensionContext) {
@@ -26,23 +39,28 @@ class TextDeletionService {
         await DocumentInfoService.start(ctx)
         ctx.subscriptions.push(
             // Smart backspace key
-            commands.registerTextEditorCommand('deleteLeft', editor => {
-                this.applySmartDelete(editor, 'left')
-            }),
+            commands.registerCommand('deleteLeft', () => enqueueKey(() => this.handleKey('left'))),
 
             // Smart delete key
-            commands.registerTextEditorCommand('deleteRight', editor => {
-                this.applySmartDelete(editor, 'right')
-            }),
+            commands.registerCommand('deleteRight', () =>
+                enqueueKey(() => this.handleKey('right')),
+            ),
         )
+    }
+
+    private static async handleKey(direction: Direction): Promise<void> {
+        const editor = window.activeTextEditor
+        if (editor) {
+            await this.applySmartDelete(editor, direction)
+        }
     }
 
     static async applySmartDelete(editor: TextEditor, direction: Direction) {
         if (!editor.selection.isEmpty) {
-            this.applySmartSelectionDelete(editor)
+            await this.applySmartSelectionDelete(editor)
             return
         }
-        this.applySmartCaretDelete(editor, direction)
+        await this.applySmartCaretDelete(editor, direction)
     }
 
     static async applySmartSelectionDelete(editor: TextEditor) {
@@ -100,7 +118,7 @@ class TextDeletionService {
         const offset = document.offsetAt(selection.active)
         const docInfo = DocumentInfoService.get(document)
         if (!docInfo) {
-            this.applyCaretDelete(editor, direction, DocumentContext.newInstance(document))
+            await this.applyCaretDelete(editor, direction, DocumentContext.newInstance(document))
             return
         }
         const { tokens, text, context } = docInfo
@@ -132,7 +150,7 @@ class TextDeletionService {
             return
         }
         if (Token.isEditable(tok.kind)) {
-            this.applyCaretDelete(editor, direction, context)
+            await this.applyCaretDelete(editor, direction, context)
             return
         }
         // between tokens; perform deletion between lines also
@@ -189,14 +207,27 @@ class TextDeletionService {
     /**
      * Since we have overriden the default `deleteLeft` and `deleteRight`
      * commands, we must re-implement deleting a single character.
+     *
+     * Like the original commands, consecutive deletions in the same direction are undone at once.
      */
-    static applyCaretDelete(editor: TextEditor, direction: Direction, rel: DocumentContext) {
+    static async applyCaretDelete(
+        editor: TextEditor,
+        direction: Direction,
+        rel: DocumentContext,
+    ): Promise<void> {
         const { document, selection } = editor
         const cursor = document.offsetAt(selection.active)
-        if (direction === 'left') {
-            rel.delete(cursor - 1, cursor, editor)
-        } else {
-            rel.delete(cursor, cursor + 1, editor)
+        const begin = direction === 'left' ? cursor - 1 : cursor
+        const last = this.lastCaretDelete
+        const isConsecutive =
+            last?.document === document &&
+            last.version === document.version && // no other edits
+            last.cursor === cursor &&
+            last.direction === direction
+        const undoStops = { undoStopBefore: !isConsecutive, undoStopAfter: false }
+        if (await rel.delete(begin, begin + 1, editor, undoStops)) {
+            const { version } = document
+            this.lastCaretDelete = { document, version, cursor: begin, direction }
         }
     }
 }

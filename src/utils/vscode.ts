@@ -68,11 +68,18 @@ export class DocumentContext {
      * Performs the text insertion by converting the given offsets to an absolute `Selection`.
      *
      * Returns true if the operation succeeded.
+     *
+     * By default, the deletion is undone separately from any other edit.
      */
-    async delete(begin: number, end: number, editor: TextEditor): Promise<boolean> {
+    async delete(
+        begin: number,
+        end: number,
+        editor: TextEditor,
+        undoStops = { undoStopBefore: true, undoStopAfter: true },
+    ): Promise<boolean> {
         return editor.edit(editBuilder => {
             editBuilder.delete(this.selection(begin, end))
-        })
+        }, undoStops)
     }
 }
 
