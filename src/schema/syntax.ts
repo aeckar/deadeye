@@ -236,6 +236,21 @@ export class Token extends Span {
         return bias === 'left' ? high : low
     }
 
+    /** Returns the index of the first token beginning at or after the given offset. */
+    static indexFrom(tokens: readonly Token[], offset: number): number {
+        let low = 0
+        let high = tokens.length
+        while (low < high) {
+            const mid = (low + high) >> 1 // fast floor division
+            if (tokens[mid].begin < offset) {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+        return low
+    }
+
     isBracket(): boolean {
         return this.bracketHash !== 0
     }

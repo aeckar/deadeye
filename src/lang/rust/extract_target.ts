@@ -29,7 +29,7 @@ const SIGIL_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
 ])
 
 /** Tokens that may end an operand. */
-const OPERAND_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
+export const OPERAND_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
     'ID',
     'META_ID',
     'RAW_IDENT',

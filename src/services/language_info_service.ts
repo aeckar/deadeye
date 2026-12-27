@@ -1,3 +1,4 @@
+import rustLineBreaks from '@/lang/rust/break_line'
 import rustCompletions from '@/lang/rust/completions'
 import rustScopes from '@/lang/rust/scopes'
 import rustLanguage from '@/lang/rust/syntax'
@@ -29,6 +30,8 @@ class LanguageInfoService {
                 rustCompletions,
                 rustLanguage,
                 rustScopes,
+                undefined,
+                rustLineBreaks,
             ) as LanguageInfo<string>,
         )
     }

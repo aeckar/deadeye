@@ -171,6 +171,8 @@ Completion registries are defined in `completions.ts`, permits declaring what co
 
 A completion may also declare an `action`, which requests an edit from another extension, such as extracting a function using rust-analyzer. Resolvers only describe the action, since it is applied by `TextInsertionService`.
 
+Languages may also declare a line breaker, defined in `line_breaks.ts`, which splits a line that becomes too long while it is typed. Like completion resolvers, it only describes the edits, which are applied by `TextInsertionService`. It should follow the formatter of that language, so that formatting the file afterward changes as little as possible. The maximum length of a line is found by `LineLimitService`, from the configuration file of the formatter or else the first of `editor.rulers`.
+
 ```mermaid
 %%{init: {'flowchart': {'defaultRenderer': 'elk'}}}%%
 graph TD
@@ -238,6 +240,7 @@ Tests are organized by language, then by subject.
     - `syntax.test.ts`: Tokens produced by `syntax.ts`.
     - `scopes.test.ts`: Scopes produced by `scopes.ts`.
     - `completions.test.ts`: Completions resolved from `completions.ts`, against documents that are never opened.
+    - `break_line.test.ts`: Lines broken by `break_line.ts`, compared to the output of Rustfmt.
     - `extract_target.test.ts`: Targets extracted by `extract_target.ts`.
     - `extract_function.test.ts`: Commands chosen by `extract_function.ts`.
 

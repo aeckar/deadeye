@@ -5,18 +5,24 @@ import {
     CompletionContext,
     CompletionStrategy,
 } from '@/schema/completions'
+import { lineBreaks } from '@/schema/line_breaks'
 import DocumentInfoService from '@/services/document_info_service'
 import LanguageInfoService from '@/services/language_info_service'
+import LineLimitService from '@/services/line_limit_service'
+import { INDENT_SIZE } from '@/utils/constants'
 import { enqueueKey } from '@/utils/key_queue'
 import {
     CodeAction,
     commands,
+    EndOfLine,
     ExtensionContext,
     Hover,
     languages,
     Position,
     Selection,
     SnippetString,
+    TextDocument,
+    TextDocumentChangeReason,
     TextEditor,
     ThemeColor,
     window,
@@ -27,6 +33,19 @@ import {
 /** How long to wait for another extension in milliseconds, since typing is paused meanwhile. */
 const ACTION_TIMEOUT = 2000
 
+/** How many broken lines are remembered in case they are undone. */
+const MAX_BROKEN_LINES = 100
+
+/** A line before it was broken. */
+type BrokenLine = {
+    readonly document: TextDocument
+    readonly line: number
+    readonly text: string
+
+    /** The text before the cursor. */
+    readonly prefix: string
+}
+
 /**
  * Keeps track of the current completion strategy,
  * and applies it when the associated completion is triggered.
@@ -34,6 +53,21 @@ const ACTION_TIMEOUT = 2000
 class TextInsertionService {
     private static isActive = false
     private static strategy: CompletionStrategy | null = null
+
+    private static brokenLines: BrokenLine[] = []
+
+    /** Lines that were restored by the user, so should not be broken again. */
+    private static restoredLines: BrokenLine[] = []
+
+    /** If the document still has this version, a space or line break is ignored. */
+    private static skipWs: { document: TextDocument; version: number } | null = null
+
+    /**
+     * The text after the cursor in the last broken line, which may begin with closing brackets.
+     *
+     * VS Code only types over brackets that it closed itself, but breaking the line resets this.
+     */
+    private static closers: { document: TextDocument; line: number; text: string } | null = null
 
     private static targetDecoration = window.createTextEditorDecorationType({
         borderColor: new ThemeColor('editorInfo.foreground'),
@@ -49,10 +83,25 @@ class TextInsertionService {
         this.isActive = true
         await DocumentInfoService.start(ctx)
         await LanguageInfoService.start()
+        await LineLimitService.start(ctx)
         ctx.subscriptions.push(
             // Cancel completion on selection change
             window.onDidChangeTextEditorSelection(event => {
                 TextInsertionService.cancelCompletion(event.textEditor)
+            }),
+
+            // Do not break lines again once this is undone
+            workspace.onDidChangeTextDocument(({ document, reason }) => {
+                if (reason === TextDocumentChangeReason.Undo) {
+                    const restored = this.brokenLines.filter(
+                        e =>
+                            e.document === document &&
+                            e.line < document.lineCount &&
+                            e.text === document.lineAt(e.line).text,
+                    )
+                    this.restoredLines.push(...restored)
+                    this.restoredLines.splice(0, this.restoredLines.length - MAX_BROKEN_LINES)
+                }
             }),
 
             // Prepare completion on keystroke
@@ -93,6 +142,11 @@ class TextInsertionService {
         }
         const canComplete =
             keyIn.length === 1 && editor.selections.length === 1 && editor.selection.isEmpty
+        if (editor.selections.length === 1 && editor.selection.isEmpty) {
+            if ((await this.breakLine(editor, keyIn)) || this.typeOver(editor, keyIn)) {
+                return
+            }
+        }
         const updated = canComplete && this.updateStrategy(editor, keyIn)
         // replaces selections, closes brackets, and supports multiple cursors
         await commands.executeCommand('default:type', args)
@@ -107,6 +161,115 @@ class TextInsertionService {
         }
         const { target, action } = completion
         editor.setDecorations(this.targetDecoration, action ? [action.range, target] : [target])
+    }
+
+    /**
+     * Breaks the current line if it would become too long, before the key is inserted.
+     *
+     * Returns true if the key should not be inserted.
+     */
+    private static async breakLine(editor: TextEditor, keyIn: string): Promise<boolean> {
+        const { document } = editor
+        const { skipWs } = this
+        this.skipWs = null
+        if (
+            (keyIn === ' ' || keyIn === '\n') &&
+            skipWs?.document === document &&
+            skipWs.version === document.version
+        ) {
+            return true
+        }
+        try {
+            const docInfo = DocumentInfoService.get(document)
+            const breaker = docInfo?.langInfo.lineBreaks?.breaker
+            if (!docInfo || !breaker) {
+                return false
+            }
+            const { active } = editor.selection
+            const { line } = active
+            const { text } = document.lineAt(line)
+            const prefix = text.slice(0, active.character)
+            const isRestored = this.restoredLines.some(
+                e => e.document === document && e.line === line && prefix.startsWith(e.prefix),
+            )
+            if (isRestored) {
+                return false
+            }
+            const limit = LineLimitService.get(document)
+            const { insertSpaces, tabSize } = editor.options
+            const indent =
+                insertSpaces === false ? '\t' : ' '.repeat(Number(tabSize) || INDENT_SIZE)
+            const eol = document.eol === EndOfLine.CRLF ? '\r\n' : '\n'
+            let cursor = document.offsetAt(active)
+            let undoStopBefore = true
+            const breaks = lineBreaks(breaker, isNested => ({
+                text: docInfo.text,
+                tokens: docInfo.tokens,
+                scopesAt: offset => docInfo.selectScopes(offset),
+                cursor,
+                keyIn,
+                limit,
+                indent,
+                eol,
+                isNested,
+            }))
+            for (const found of breaks) {
+                const applied = await editor.edit(
+                    editBuilder => {
+                        for (const { begin, end, text } of found.edits) {
+                            editBuilder.replace(docInfo.context.range(begin, end), text)
+                        }
+                    },
+                    { undoStopBefore, undoStopAfter: false }, // all are undone at once
+                )
+                if (!applied) {
+                    return false
+                }
+                cursor = found.cursor
+                editor.selection = docInfo.context.selection(cursor)
+                if (undoStopBefore) {
+                    this.brokenLines.push({ document, line, text, prefix })
+                    this.brokenLines.splice(0, this.brokenLines.length - MAX_BROKEN_LINES)
+                    undoStopBefore = false
+                }
+                const { line: endLine, character } = editor.selection.active
+                this.closers = {
+                    document,
+                    line: endLine,
+                    text: document.lineAt(endLine).text.slice(character),
+                }
+                if (found.skipsNextWs) {
+                    this.skipWs = { document, version: document.version }
+                }
+                if (found.skipsKey) {
+                    return true
+                }
+            }
+        } catch (e) {
+            log.error(`Exception while breaking line: ${e}`)
+        }
+        return false
+    }
+
+    /** Moves the cursor past a closing bracket or quote instead of inserting another one. */
+    private static typeOver(editor: TextEditor, keyIn: string): boolean {
+        const { document, selection } = editor
+        const { line, character } = selection.active
+        const { closers } = this
+        if (
+            closers?.document !== document ||
+            closers.line !== line ||
+            closers.text[0] !== keyIn ||
+            !')]}"\''.includes(keyIn) ||
+            document.lineAt(line).text[character - 1] === '\\' || // escaped quote
+            document.lineAt(line).text.slice(character) !== closers.text
+        ) {
+            return false
+        }
+        this.closers = { document, line, text: closers.text.slice(1) }
+        const pos = new Position(line, character + 1)
+        editor.selection = new Selection(pos, pos)
+        return true
     }
 
     /**

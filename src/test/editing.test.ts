@@ -1,5 +1,19 @@
+import LanguageInfoService from '@/services/language_info_service'
+import LineLimitService from '@/services/line_limit_service'
 import * as assert from 'assert'
-import { commands, languages, Selection, TextEditor, window, workspace } from 'vscode'
+import { mkdtemp } from 'fs/promises'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import {
+    commands,
+    ConfigurationTarget,
+    languages,
+    Selection,
+    TextEditor,
+    Uri,
+    window,
+    workspace,
+} from 'vscode'
 
 /** Opens a document where `|` marks the cursor, or both ends of the selection. */
 async function open(marked: string, language = 'rust'): Promise<TextEditor> {
@@ -203,4 +217,132 @@ suite('Editing', () => {
         const src = 'fn f() { let x = a + b |; }'
         assert.strictEqual(await type(src, 'x c d  '), 'fn f() { let x = a + b x c d  |; }')
     })
+
+    test('long lines are broken while typing, and all at once undone', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        const args =
+            'first_argument, second_argument, third_argument, fourth_argument, fifth_argument'
+        const src = `fn f() {\n    let x = foo(${args}|);\n}`
+        const broken = `fn f() {\n    let x = foo(\n        ${args.replaceAll(', ', ',\n        ')}`
+        const editor = await open(src)
+        await setRulers([90])
+        try {
+            for (const text of ', a') {
+                await commands.executeCommand('type', { text })
+                await settle()
+            }
+            assert.strictEqual(read(editor), `${broken},\n        a|\n    );\n}`)
+            await commands.executeCommand('type', { text: ')' })
+            await settle()
+            assert.strictEqual(read(editor), `${broken},\n        a,\n    )|;\n}`)
+
+            // not broken again after it is undone
+            for (let count = 0; count < 10 && read(editor) !== src; ++count) {
+                await commands.executeCommand('undo')
+                await settle()
+            }
+            assert.strictEqual(read(editor), src)
+            for (const text of ', a') {
+                await commands.executeCommand('type', { text })
+                await settle()
+            }
+            assert.strictEqual(read(editor), src.replace('|', ', a|'))
+        } finally {
+            await setRulers(undefined)
+        }
+    })
+
+    test('closing brackets are not inserted twice after a line is broken', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        await setRulers([60])
+        try {
+            for (const [keys, expected] of [
+                [
+                    'return Err(Error::new("one two three four five six seven, eight"));',
+                    'return Err(Error::new(\n        "one two three four five six seven, eight",\n    ));|',
+                ],
+                [
+                    'let a_very_long_variable_name: Number = first(second(a, b), c);',
+                    'let a_very_long_variable_name: Number =\n        first(second(a, b), c);|',
+                ],
+                [
+                    'let x = "one two three four five six seven eight nine ten \\" a";',
+                    'let x = "one two three four five six seven eight nine \\\n             ten \\" a";|',
+                ],
+            ]) {
+                const editor = await open('fn f() {\n    |\n}')
+                await Promise.all([...keys].map(text => commands.executeCommand('type', { text })))
+                await settle()
+                assert.strictEqual(read(editor), `fn f() {\n    ${expected}\n}`)
+            }
+        } finally {
+            await setRulers(undefined)
+        }
+    })
+
+    test('long lines are not broken without a limit', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        await setRulers([])
+        try {
+            const src = `fn f() {\n    let x = foo(${'long_argument, '.repeat(12)}a|);\n}`
+            assert.strictEqual(await type(src, ', b'), src.replace('|', ', b|'))
+        } finally {
+            await setRulers(undefined)
+        }
+    })
+
+    test('completions and deletion work in lines that were just begun', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        const src = 'fn f(\n    a: u8|\n) {}'
+        assert.strictEqual(
+            await type(src, ', first name is '),
+            'fn f(\n    a: u8,\n    first_name: Type|\n) {}',
+        )
+        const editor = await open(src)
+        await commands.executeCommand('type', { text: ',' })
+        await commands.executeCommand('deleteLeft')
+        await settle()
+        assert.strictEqual(read(editor), src)
+    })
+
+    test('the limit is read from the nearest configuration file', async () => {
+        await LanguageInfoService.start()
+        const root = Uri.file(await mkdtemp(join(tmpdir(), 'deadeye-')))
+        try {
+            const write = (path: string, contents: string): Thenable<void> =>
+                workspace.fs.writeFile(Uri.joinPath(root, path), new TextEncoder().encode(contents))
+            await write('rustfmt.toml', 'max_width = 70')
+            await write('a/b.rs', '')
+            await write('c/.rustfmt.toml', 'max_width = 50')
+            await write('c/b.rs', '')
+            await write('d/rustfmt.toml', 'edition = "2021"')
+            await write('d/b.rs', '')
+            await setRulers([33])
+            for (const [path, expected] of [
+                ['a/b.rs', 70],
+                ['c/b.rs', 50],
+                ['d/b.rs', 33],
+            ] as const) {
+                const document = await workspace.openTextDocument(Uri.joinPath(root, path))
+                LineLimitService.get(document)
+                await settle()
+                assert.strictEqual(LineLimitService.get(document), expected, path)
+            }
+        } finally {
+            await setRulers(undefined)
+            await workspace.fs.delete(root, { recursive: true })
+        }
+    })
 })
+
+async function setRulers(rulers: readonly number[] | undefined): Promise<void> {
+    await workspace.getConfiguration('editor').update('rulers', rulers, ConfigurationTarget.Global)
+}
