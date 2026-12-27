@@ -118,6 +118,26 @@ suite('Rust Line Breaks', () => {
         )
     })
 
+    test('unfinished chains are indented even if they have no beginning', () => {
+        const src =
+            'let names = .iter().filter(is_active).map(to_full_customer_name).sorted_by_key(the_length_of_the_name'
+        const lines = [
+            'let names = .iter()',
+            '    .filter(is_active)',
+            '    .map(to_full_customer_name)',
+            '    .sorted_by_key(the_length_of_the_name',
+        ].map(e => '    ' + e)
+        for (const [key, inserted] of [
+            [',', ',|'],
+            ['.', '.|'],
+        ]) {
+            assert.strictEqual(
+                type('fn f() {\n    |\n}', src + key),
+                `fn f() {\n${lines.join('\n')}${inserted})\n}`,
+            )
+        }
+    })
+
     test('chains stay on one line if the arguments of the last call are long', () => {
         assertBroken(
             [

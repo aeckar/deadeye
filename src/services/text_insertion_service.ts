@@ -22,7 +22,6 @@ import {
     Selection,
     SnippetString,
     TextDocument,
-    TextDocumentChangeReason,
     TextEditor,
     ThemeColor,
     window,
@@ -33,19 +32,6 @@ import {
 /** How long to wait for another extension in milliseconds, since typing is paused meanwhile. */
 const ACTION_TIMEOUT = 2000
 
-/** How many broken lines are remembered in case they are undone. */
-const MAX_BROKEN_LINES = 100
-
-/** A line before it was broken. */
-type BrokenLine = {
-    readonly document: TextDocument
-    readonly line: number
-    readonly text: string
-
-    /** The text before the cursor. */
-    readonly prefix: string
-}
-
 /**
  * Keeps track of the current completion strategy,
  * and applies it when the associated completion is triggered.
@@ -53,11 +39,6 @@ type BrokenLine = {
 class TextInsertionService {
     private static isActive = false
     private static strategy: CompletionStrategy | null = null
-
-    private static brokenLines: BrokenLine[] = []
-
-    /** Lines that were restored by the user, so should not be broken again. */
-    private static restoredLines: BrokenLine[] = []
 
     /** If the document still has this version, a space or line break is ignored. */
     private static skipWs: { document: TextDocument; version: number } | null = null
@@ -88,20 +69,6 @@ class TextInsertionService {
             // Cancel completion on selection change
             window.onDidChangeTextEditorSelection(event => {
                 TextInsertionService.cancelCompletion(event.textEditor)
-            }),
-
-            // Do not break lines again once this is undone
-            workspace.onDidChangeTextDocument(({ document, reason }) => {
-                if (reason === TextDocumentChangeReason.Undo) {
-                    const restored = this.brokenLines.filter(
-                        e =>
-                            e.document === document &&
-                            e.line < document.lineCount &&
-                            e.text === document.lineAt(e.line).text,
-                    )
-                    this.restoredLines.push(...restored)
-                    this.restoredLines.splice(0, this.restoredLines.length - MAX_BROKEN_LINES)
-                }
             }),
 
             // Prepare completion on keystroke
@@ -186,15 +153,6 @@ class TextInsertionService {
                 return false
             }
             const { active } = editor.selection
-            const { line } = active
-            const { text } = document.lineAt(line)
-            const prefix = text.slice(0, active.character)
-            const isRestored = this.restoredLines.some(
-                e => e.document === document && e.line === line && prefix.startsWith(e.prefix),
-            )
-            if (isRestored) {
-                return false
-            }
             const limit = LineLimitService.get(document)
             const { insertSpaces, tabSize } = editor.options
             const indent =
@@ -227,16 +185,12 @@ class TextInsertionService {
                 }
                 cursor = found.cursor
                 editor.selection = docInfo.context.selection(cursor)
-                if (undoStopBefore) {
-                    this.brokenLines.push({ document, line, text, prefix })
-                    this.brokenLines.splice(0, this.brokenLines.length - MAX_BROKEN_LINES)
-                    undoStopBefore = false
-                }
-                const { line: endLine, character } = editor.selection.active
+                undoStopBefore = false
+                const { line, character } = editor.selection.active
                 this.closers = {
                     document,
-                    line: endLine,
-                    text: document.lineAt(endLine).text.slice(character),
+                    line,
+                    text: document.lineAt(line).text.slice(character),
                 }
                 if (found.skipsNextWs) {
                     this.skipWs = { document, version: document.version }

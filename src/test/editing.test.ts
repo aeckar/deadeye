@@ -238,17 +238,14 @@ suite('Editing', () => {
             await settle()
             assert.strictEqual(read(editor), `${broken},\n        a,\n    )|;\n}`)
 
-            // not broken again after it is undone
             for (let count = 0; count < 10 && read(editor) !== src; ++count) {
                 await commands.executeCommand('undo')
                 await settle()
             }
             assert.strictEqual(read(editor), src)
-            for (const text of ', a') {
-                await commands.executeCommand('type', { text })
-                await settle()
-            }
-            assert.strictEqual(read(editor), src.replace('|', ', a|'))
+            await commands.executeCommand('type', { text: ',' })
+            await settle()
+            assert.strictEqual(read(editor), `${broken},\n        |\n    );\n}`)
         } finally {
             await setRulers(undefined)
         }

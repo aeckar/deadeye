@@ -769,7 +769,7 @@ function breakLongLine(line: Line): LineBreak | undefined {
             return breakClosure(expr.closureParamsEnd, end) ? edits.finish() : undefined
         }
         const { groups } = expr
-        const isContinued = line.kindAt(begin) === 'DOT'
+        const isContinued = line.kindAt(begin) === 'DOT' && marker === undefined
         const dots = expr.dots.filter(e => e > begin)
         const exprBegin = tokens[begin].begin
         const isAtEnd = cursor >= tokens[end - 1].end
