@@ -6,11 +6,12 @@ import { closeOf, openBefore } from '@/utils/brackets'
 import { isInText } from '@/utils/bracket_keys'
 
 /**
- * Moves the cursor past the closing bracket when `.` is typed where another item is expected.
+ * Moves the cursor past the closing bracket when `.` is typed where another item is expected,
+ * or where the first argument of a call is.
  *
  * If a call already follows, it is moved to the line after the new one.
  *
- * Typing `.` again reverts this and inserts `..`, which may be used in patterns.
+ * Typing `.` again reverts this and inserts `..`, which may be a range or used in patterns.
  */
 export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
     if (ctx.keyIn !== '.' || isInText(ctx)) {
@@ -19,8 +20,9 @@ export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
     const line = Line.newInstance(ctx)
     const { tokens, cursor, cursorIdx: closeIdx } = line
     const openIdx = openBefore(tokens, closeIdx)
+    const isEmpty = openIdx === closeIdx - 1
     if (
-        line.kindAt(closeIdx - 1) !== 'COMMA' ||
+        !(isEmpty ? line.isCall(openIdx) : line.kindAt(closeIdx - 1) === 'COMMA') ||
         !['OPEN_PAREN', 'OPEN_BRAC'].includes(line.kindAt(openIdx) ?? '') ||
         closeOf(tokens, openIdx) !== closeIdx ||
         ctx.scopesAt(cursor).some(e => ['fnParams', 'macroRules', 'procMacro'].includes(e.kind))
@@ -33,8 +35,10 @@ export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
         return edits.replace(cursor, cursor, range, true).finish({ skipsKey: true })
     }
     const { begin: closeBegin } = tokens[closeIdx]
-    const isVertical = line.endsLine(openIdx)
-    if (isVertical) {
+    const isVertical = !isEmpty && line.endsLine(openIdx)
+    if (isEmpty) {
+        edits.replace(tokens[openIdx].end, closeBegin, '', true) // blank line, if any
+    } else if (isVertical) {
         const text = line.newLine(line.indentAt(closeBegin))
         edits.replace(tokens[closeIdx - 1].end, closeBegin, text, true)
     } else {

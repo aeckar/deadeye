@@ -509,7 +509,7 @@ suite('Rust Line Breaks', () => {
         }
     })
 
-    test('calls typed where an item is expected follow the list', () => {
+    test('calls typed where an item is expected follow the brackets', () => {
         for (const [src, keys, expected] of [
             ['let x = foo(a, |);', '.', 'let x = foo(a).|;'],
             ['let x = foo(a|);', ',.b', 'let x = foo(a).b|;'],
@@ -526,7 +526,21 @@ suite('Rust Line Breaks', () => {
             ['let (a, |) = b;', '..', 'let (a, ..|) = b;'],
             ['let (a|) = b;', ',..', 'let (a, ..|) = b;'],
             ['Point { a, | }', '.', 'Point { a, .| }'],
-            ['foo(|)', '.', 'foo(.|)'],
+            ['iter(|)', '.', 'iter().|'],
+            ['a.iter(|);', '.b', 'a.iter().b|;'],
+            ['iter(\n    |\n)', '.', 'iter().|'],
+            ['f(a.iter(|))', '.', 'f(a.iter().|)'],
+            ['a.collect::<Vec<u8>>(|)', '.', 'a.collect::<Vec<u8>>().|'],
+            ['a.iter(|)?;', '.', 'a.iter()?.|;'],
+            ['let x = a.iter(|).bar();', '.', 'let x = a\n    .iter()\n    .|\n    .bar();'],
+            ['a.drain(|)', '..', 'a.drain(..|)'],
+            ['a.drain(|)', '..2', 'a.drain(..2|)'],
+            ['if let Some(|) = b', '..', 'if let Some(..|) = b'],
+            ['let (|) = b;', '.', 'let (.|) = b;'],
+            ['a[|]', '.', 'a[.|]'],
+            ['fn f(|) {}', '.', 'fn f(.|) {}'],
+            ['f(/* a */ |)', '.', 'f(/* a */ .|)'],
+            ['"f(|)"', '.', '"f(.|)"'],
         ]) {
             const actual = typeKeys(src, keys, { rules: [callAfterList, breakRustLine] })
             assert.strictEqual(actual, expected, src)

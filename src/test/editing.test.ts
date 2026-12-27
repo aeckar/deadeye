@@ -348,6 +348,8 @@ suite('Editing', () => {
             ['fn f() { g(a|, b) }', ';;', 'fn f() { g(a;|, b) }'],
             ['fn f() {\n    let x = [0|]\n}', ';;', 'fn f() {\n    let x = [0];\n    |\n}'],
             ['fn f() { let (a, |) = b; }', '..', 'fn f() { let (a, ..|) = b; }'],
+            ['fn f() { a.iter(|); }', '.b', 'fn f() { a.iter().b|; }'],
+            ['fn f() { a.drain(|); }', '..', 'fn f() { a.drain(..|); }'],
             ['fn f() { g(a, |).h(); }', '.i', 'fn f() { g(a)\n    .i|\n    .h(); }'],
         ]) {
             assert.strictEqual(await type(src, keys), expected)
