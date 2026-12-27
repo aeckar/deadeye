@@ -60,7 +60,11 @@ export function typeOver(ctx: KeyContext): KeyEdit | undefined {
  */
 export function expandPair(ctx: KeyContext): KeyEdit | undefined {
     const { text, tokens, cursor, keyIn, eol, indent } = ctx
-    if (keyIn !== ' ' || !OPENERS.includes(text.slice(0, cursor).trimEnd().slice(-1) || ' ')) {
+    if (keyIn !== ' ') {
+        return undefined
+    }
+    const opener = text.slice(0, cursor).trimEnd().slice(-1)
+    if (opener === '' || !OPENERS.includes(opener)) {
         return undefined
     }
     const idx = Token.indexFrom(tokens, cursor)
@@ -125,18 +129,18 @@ export function isInText({ tokens, cursor }: KeyContext): boolean {
 }
 
 /** Returns true if every bracket of the same type around the given closing bracket has a match. */
-function isClosed(tokens: readonly Token[], close: number): boolean {
-    const hash = ~tokens[close].bracketHash
-    let open = openBefore(tokens, close)
-    if (tokens[open]?.bracketHash !== hash) {
+function isClosed(tokens: readonly Token[], closeIdx: number): boolean {
+    const hash = ~tokens[closeIdx].bracketHash
+    let openIdx = openBefore(tokens, closeIdx)
+    if (tokens[openIdx]?.bracketHash !== hash) {
         return false // belongs to another bracket
     }
-    for (; open !== -1; open = openBefore(tokens, open)) {
-        const { bracketHash, kind }: { bracketHash: number; kind: string } = tokens[open]
+    for (; openIdx !== -1; openIdx = openBefore(tokens, openIdx)) {
+        const { bracketHash, kind }: { bracketHash: number; kind: string } = tokens[openIdx]
         if (bracketHash !== hash && kind === 'OPEN_CURLY') {
             return true // begins another statement
         }
-        if (closeOf(tokens, open) === -1) {
+        if (closeOf(tokens, openIdx) === -1) {
             return false
         }
     }

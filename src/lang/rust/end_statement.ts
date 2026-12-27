@@ -151,6 +151,8 @@ const PREFIX_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
     'LIFETIME',
     'COLON',
 ])
+
+/** Statements that may end with a block. */
 const BLOCK_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
     'IF',
     'MATCH',
@@ -196,6 +198,7 @@ const VOID_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
     'MOD',
     'PUB',
 ])
+
 /** Only used in the definition of a macro. */
 const MACRO_KINDS: ReadonlySet<UnknownTokenKind> = new Set(['META_ID', 'DOLLAR'])
 const ASSIGN_KIND = /^(?:EQUALS|[A-Z]+_ASSIGN)$/
@@ -206,11 +209,11 @@ const PURE_MACROS: readonly string[] = ['vec', 'format', 'matches', 'concat', 's
 /** The range of a statement as indices of tokens, excluding comments around it. */
 type Statement = {
     /** The `{` of the block that contains this, or -1 if this is a top-level item. */
-    readonly block: number
-    readonly begin: number
+    readonly blockIdx: number
+    readonly startIdx: number
 
     /** The index of the last token, excluding the semicolon. */
-    readonly last: number
+    readonly lastIdx: number
     readonly hasSemicolon: boolean
 
     /** The kind of the first token, aside from modifiers and labels. */
@@ -255,21 +258,24 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
 
     // Find every bracket around the cursor in the same statement
     const groups: number[] = []
-    let block = openBefore(tokens, cursorIdx)
-    while (block !== -1 && !isStatementBlock(block)) {
-        const close = closeOf(tokens, block)
-        if (close === -1 || (line.macroName(block) && line.kindAt(block) === 'OPEN_CURLY')) {
+    let blockIdx = openBefore(tokens, cursorIdx)
+    while (blockIdx !== -1 && !isStatementBlock(blockIdx)) {
+        const closeIdx = closeOf(tokens, blockIdx)
+        if (
+            closeIdx === -1 ||
+            (line.macroName(blockIdx) !== undefined && line.kindAt(blockIdx) === 'OPEN_CURLY')
+        ) {
             return undefined
         }
-        groups.push(block)
-        block = openBefore(tokens, block)
+        groups.push(blockIdx)
+        blockIdx = openBefore(tokens, blockIdx)
     }
-    const array = groups.find(e => line.kindAt(e) === 'OPEN_BRAC')
-    if (array !== undefined && needsLength(array)) {
+    const arrayIdx = groups.find(e => line.kindAt(e) === 'OPEN_BRAC')
+    if (arrayIdx !== undefined && needsLength(arrayIdx)) {
         if (!ctx.isRepeated) {
-            const close = closeOf(tokens, array)
-            const { end } = tokens[close - 1]
-            return edits.replace(end, tokens[close].begin, '; ').finish({
+            const closeIdx = closeOf(tokens, arrayIdx)
+            const { end } = tokens[closeIdx - 1]
+            return edits.replace(end, tokens[closeIdx].begin, '; ').finish({
                 cursor: end + '; '.length,
                 skipsKey: true,
                 skipsNext: ' ',
@@ -280,11 +286,13 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
         return undefined
     }
     const isBlank = text.slice(line.begin, line.end).trim() === ''
-    const anchor = groups.at(-1) ?? anchorAtCursor()
-    const found = anchor === undefined ? undefined : statementAt(anchor, block)
+    const anchorIdx = groups.at(-1) ?? anchorAtCursor()
+    const found = anchorIdx === undefined ? undefined : statementAt(anchorIdx, blockIdx)
     if (
         !found ||
-        tokens.slice(found.begin, found.last + 1).some(e => e.isUnknown || MACRO_KINDS.has(e.kind))
+        tokens
+            .slice(found.startIdx, found.lastIdx + 1)
+            .some(e => e.isUnknown || MACRO_KINDS.has(e.kind))
     ) {
         return undefined
     }
@@ -295,17 +303,17 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
     if (groups.some(e => !isListFinished(e))) {
         return undefined
     }
-    for (const open of groups) {
-        tidyList(open)
+    for (const openIdx of groups) {
+        tidyList(openIdx)
     }
     return endStatement(found)
 
     /** Returns the index of a token at the cursor that is not inside of any brackets. */
     function anchorAtCursor(): number | undefined {
-        const prev = cursorIdx - 1
-        const hasPrev = prev > block && tokens[prev].begin >= line.begin
-        if (hasPrev && line.kindAt(prev) !== 'SEMICOLON') {
-            return isClose(tokens[prev]) ? openBefore(tokens, prev) : prev
+        const prevIdx = cursorIdx - 1
+        const hasPrev = prevIdx > blockIdx && tokens[prevIdx].begin >= line.begin
+        if (hasPrev && line.kindAt(prevIdx) !== 'SEMICOLON') {
+            return isClose(tokens[prevIdx]) ? openBefore(tokens, prevIdx) : prevIdx
         }
         const next = tokens[cursorIdx]
         return next &&
@@ -317,101 +325,106 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
     }
 
     /** Returns true if `;` belongs in these brackets, as in `[u8; 2]`. */
-    function needsLength(open: number): boolean {
-        const close = closeOf(tokens, open)
-        const isIndex = OPERAND_KINDS.has(line.kindAt(open - 1) ?? 'UNKNOWN')
+    function needsLength(openIdx: number): boolean {
+        const closeIdx = closeOf(tokens, openIdx)
+        const isIndex = OPERAND_KINDS.has(line.kindAt(openIdx - 1) ?? 'UNKNOWN')
         return (
             !isIndex &&
-            line.kindAt(open - 1) !== 'HASH' &&
-            open + 1 < close &&
-            !isUnfinished(close - 1) &&
-            !topLevel(tokens, open + 1, close).some(e =>
+            line.kindAt(openIdx - 1) !== 'HASH' &&
+            openIdx + 1 < closeIdx &&
+            !isUnfinished(closeIdx - 1) &&
+            !topLevel(tokens, openIdx + 1, closeIdx).some(e =>
                 ['COMMA', 'SEMICOLON'].includes(line.kindAt(e)!),
             )
         )
     }
 
     /** Returns true if the given `{` opens a block that contains statements or items. */
-    function isStatementBlock(open: number): boolean {
+    function isStatementBlock(openIdx: number): boolean {
         return (
-            line.kindAt(open) === 'OPEN_CURLY' &&
-            !['PATH_SEP', 'USE'].includes(line.kindAt(open - 1) ?? '') &&
-            line.macroName(open) === undefined &&
-            !LIST_SCOPES.includes(line.blockScope(open) ?? '')
+            line.kindAt(openIdx) === 'OPEN_CURLY' &&
+            !['PATH_SEP', 'USE'].includes(line.kindAt(openIdx - 1) ?? '') &&
+            line.macroName(openIdx) === undefined &&
+            !LIST_SCOPES.includes(line.blockScope(openIdx) ?? '')
         )
     }
 
     /** Returns the statement in the given block that contains a token directly inside of it. */
-    function statementAt(anchor: number, block: number): Statement | undefined {
-        let begin = anchor
-        while (begin > block + 1 && !isBoundary(begin)) {
-            begin = isClose(tokens[begin - 1]) ? openBefore(tokens, begin - 1) : begin - 1
-            if (begin === -1) {
+    function statementAt(anchorIdx: number, blockIdx: number): Statement | undefined {
+        let startIdx = anchorIdx
+        while (startIdx > blockIdx + 1 && !isBoundary(startIdx)) {
+            startIdx = isClose(tokens[startIdx - 1])
+                ? openBefore(tokens, startIdx - 1)
+                : startIdx - 1
+            if (startIdx === -1) {
                 return undefined
             }
         }
-        while (isComment(begin)) {
-            begin += 1
+        while (isComment(startIdx)) {
+            startIdx += 1
         }
-        let last = anchor
-        let next = anchor
+        let lastIdx = anchorIdx
+        let nextIdx = anchorIdx
         while (true) {
-            if (isOpen(tokens[next])) {
-                next = closeOf(tokens, next)
-                if (next === -1) {
+            if (isOpen(tokens[nextIdx])) {
+                nextIdx = closeOf(tokens, nextIdx)
+                if (nextIdx === -1) {
                     return undefined
                 }
             }
-            last = next
-            next += 1
-            while (isComment(next)) {
-                next += 1
+            lastIdx = nextIdx
+            nextIdx += 1
+            while (isComment(nextIdx)) {
+                nextIdx += 1
             }
-            const isEnd = next >= tokens.length || isClose(tokens[next])
-            if (isEnd || line.kindAt(next) === 'SEMICOLON' || isBoundary(next)) {
+            const isEnd = nextIdx >= tokens.length || isClose(tokens[nextIdx])
+            if (isEnd || line.kindAt(nextIdx) === 'SEMICOLON' || isBoundary(nextIdx)) {
                 break
             }
         }
-        const hasSemicolon = line.kindAt(next) === 'SEMICOLON'
-        let first = begin
-        while (first < last && PREFIX_KINDS.has(line.kindAt(first)!)) {
-            first += 1
-            if (line.kindAt(first) === 'OPEN_PAREN') {
-                first = closeOf(tokens, first) + 1 // `pub(crate)`
+        const hasSemicolon = line.kindAt(nextIdx) === 'SEMICOLON'
+        let firstIdx = startIdx
+        while (firstIdx < lastIdx && PREFIX_KINDS.has(line.kindAt(firstIdx)!)) {
+            firstIdx += 1
+            if (line.kindAt(firstIdx) === 'OPEN_PAREN') {
+                firstIdx = closeOf(tokens, firstIdx) + 1 // `pub(crate)`
             }
         }
-        const kind = line.kindAt(first)!
-        const isBlock = line.kindAt(last) === 'CLOSE_CURLY' && (BLOCK_KINDS.has(kind) || isMacro())
-        return { block, begin, last, hasSemicolon, kind, isBlock }
+        const kind = line.kindAt(firstIdx)!
+        const isBlock =
+            line.kindAt(lastIdx) === 'CLOSE_CURLY' && (BLOCK_KINDS.has(kind) || isMacro())
+        return { blockIdx, startIdx, lastIdx, hasSemicolon, kind, isBlock }
 
         function isMacro(): boolean {
-            return line.macroName(openBefore(tokens, last)) !== undefined && first === begin
+            return (
+                line.macroName(openBefore(tokens, lastIdx)) !== undefined && firstIdx === startIdx
+            )
         }
     }
 
     /** Returns true if a statement begins at this token. */
     function isBoundary(idx: number): boolean {
-        let prev = idx - 1
-        while (isComment(prev)) {
-            prev -= 1
+        let prevIdx = idx - 1
+        while (isComment(prevIdx)) {
+            prevIdx -= 1
         }
-        const prevKind = line.kindAt(prev)
+        const prevKind = line.kindAt(prevIdx)
         if (prevKind === undefined || prevKind === 'SEMICOLON') {
             return true
         }
         const kind = line.kindAt(idx)!
         const { end, begin } = tokens[idx]
-        if (!text.slice(tokens[prev].end, begin).includes('\n')) {
+        if (!text.slice(tokens[prevIdx].end, begin).includes('\n')) {
             return false
         }
-        if (isUnfinished(prev)) {
+        if (isUnfinished(prevIdx)) {
             return false
         }
         if (AMBIGUOUS_KINDS.has(kind)) {
             return !/\s/.test(text[end])
         }
         if (kind === 'OPEN_CURLY') {
-            return !BLOCK_START.has(line.kindAt(line.firstInLine(prev))!)
+            return !BLOCK_START.has(line.kindAt(line.firstInLine(prevIdx))!)
         }
         return !CONTINUED_KINDS.has(kind)
     }
@@ -430,83 +443,90 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
     }
 
     /** Returns true if this cannot be ended yet, or is only valid with a block. */
-    function isIncomplete({ begin, last, kind }: Statement): boolean {
+    function isIncomplete({ startIdx, lastIdx, kind }: Statement): boolean {
         return (
-            isUnfinished(last) ||
+            isUnfinished(lastIdx) ||
             HEADER_KINDS.has(kind) ||
             kind === 'HASH' ||
-            topLevel(tokens, begin, last + 1).some(
-                (e, idx, pool) =>
-                    isUnclosedAngle(e) ||
-                    (EXPR_HEADER_KINDS.has(line.kindAt(e)!) &&
-                        !pool.slice(idx).some(f => line.kindAt(f) === 'OPEN_CURLY')),
+            topLevel(tokens, startIdx, lastIdx + 1).some(
+                e => isUnclosedAngle(e) || (EXPR_HEADER_KINDS.has(line.kindAt(e)!) && !hasBlock(e)),
             )
         )
 
+        function hasBlock(headerIdx: number): boolean {
+            return topLevel(tokens, headerIdx, lastIdx + 1).some(
+                e => line.kindAt(e) === 'OPEN_CURLY',
+            )
+        }
+
         function isUnclosedAngle(idx: number): boolean {
-            const end = anglesEnd(tokens, idx, last + 1)
-            return isOpenAngle(tokens, idx) && angleDepth(tokens[end - 1]) >= 0
+            const endIdx = anglesEnd(tokens, idx, lastIdx + 1)
+            return isOpenAngle(tokens, idx) && angleDepth(tokens[endIdx - 1]) >= 0
         }
     }
 
     /** Returns true if the last item in the list is not missing a value. */
-    function isListFinished(open: number): boolean {
-        const last = closeOf(tokens, open) - 1
-        return last === open || line.kindAt(last) === 'COMMA' || !isUnfinished(last)
+    function isListFinished(openIdx: number): boolean {
+        const lastIdx = closeOf(tokens, openIdx) - 1
+        return lastIdx === openIdx || line.kindAt(lastIdx) === 'COMMA' || !isUnfinished(lastIdx)
     }
 
     /** Removes the blank line at the cursor, and adds a missing trailing comma. */
-    function tidyList(open: number) {
-        const close = closeOf(tokens, open)
-        const isInside = open === groups[0]
-        if (open + 1 === close) {
-            edits.replace(tokens[open].end, tokens[close].begin, '')
+    function tidyList(openIdx: number) {
+        const closeIdx = closeOf(tokens, openIdx)
+        const isInside = openIdx === groups[0]
+        if (openIdx + 1 === closeIdx) {
+            edits.replace(tokens[openIdx].end, tokens[closeIdx].begin, '')
             return
         }
         if (isInside && isBlank) {
             edits.replace(line.begin - ctx.eol.length, line.end, '')
         }
-        if (!line.endsLine(open) || !line.endsLine(close - 1)) {
+        if (!line.endsLine(openIdx) || !line.endsLine(closeIdx - 1)) {
             return
         }
-        const last = close - 1
-        const commas = topLevel(tokens, open + 1, close).filter(e => line.kindAt(e) === 'COMMA')
-        const itemBegin = (commas.at(-1) ?? open) + 1
-        const isArmBlock = line.blockScope(open) === 'match' && line.kindAt(last) === 'CLOSE_CURLY'
-        if (itemBegin < close && !isArmBlock && !isComment(last)) {
-            if (line.allowsTrailingComma(open, itemBegin)) {
-                const { end } = tokens[last]
+        const lastIdx = closeIdx - 1
+        const commas = topLevel(tokens, openIdx + 1, closeIdx).filter(
+            e => line.kindAt(e) === 'COMMA',
+        )
+        const itemStartIdx = (commas.at(-1) ?? openIdx) + 1
+        const isArmBlock =
+            line.blockScope(openIdx) === 'match' && line.kindAt(lastIdx) === 'CLOSE_CURLY'
+        if (itemStartIdx < closeIdx && !isArmBlock && !isComment(lastIdx)) {
+            if (line.allowsTrailingComma(openIdx, itemStartIdx)) {
+                const { end } = tokens[lastIdx]
                 edits.replace(end, end, ',')
             }
         }
     }
 
     function endStatement(found: Statement): KeyEdit {
-        const { block, last, hasSemicolon, kind } = found
-        const semicolon = hasSemicolon ? nextSolid(last + 1) : last
-        const closeIdx = nextSolid(semicolon + 1)
-        const isLast = block !== -1 && closeOf(tokens, block) === closeIdx
+        const { blockIdx, lastIdx, hasSemicolon, kind } = found
+        const semicolonIdx = hasSemicolon ? nextSolid(lastIdx + 1) : lastIdx
+        const closeIdx = nextSolid(semicolonIdx + 1)
+        const isLast = blockIdx !== -1 && closeOf(tokens, blockIdx) === closeIdx
         const isJump = JUMP_KINDS.has(kind)
-        if (isLast && (isJump || (!hasSemicolon && isValue(found) && hasValue(block)))) {
-            const outer = blockEnd(block)
-            if (outer !== undefined) {
+        if (isLast && (isJump || (!hasSemicolon && isValue(found) && hasValue(blockIdx)))) {
+            const outerIdx = blockEnd(blockIdx)
+            if (outerIdx !== undefined) {
                 if (isJump && !hasSemicolon) {
-                    insertAfter(last, ';')
+                    insertAfter(lastIdx, ';')
                 }
-                return leaveBlock(block, outer)
+                return leaveBlock(blockIdx, outerIdx)
             }
         }
         if (!hasSemicolon && !found.isBlock) {
-            insertAfter(last, ';')
+            insertAfter(lastIdx, ';')
         }
-        const isSingleLine = isLast && !lineBreakBetween(block, closeIdx)
-        const isItem = found.isBlock && ITEM_KINDS.has(kind) && lineBreakBetween(found.begin, last)
+        const isSingleLine = isLast && !lineBreakBetween(blockIdx, closeIdx)
+        const isItem =
+            found.isBlock && ITEM_KINDS.has(kind) && lineBreakBetween(found.startIdx, lastIdx)
         if (!isSingleLine) {
-            return beginLine(semicolon, line.indentAt(tokens[found.begin].begin), isItem)
+            return beginLine(semicolonIdx, line.indentAt(tokens[found.startIdx].begin), isItem)
         }
-        const indent = line.indentAt(tokens[block].begin)
-        edits.replace(tokens[block].end, tokens[block + 1].begin, line.newInnerLine(indent))
-        const { end } = tokens[semicolon]
+        const indent = line.indentAt(tokens[blockIdx].begin)
+        edits.replace(tokens[blockIdx].end, tokens[blockIdx + 1].begin, line.newInnerLine(indent))
+        const { end } = tokens[semicolonIdx]
         const inner = line.newInnerLine(indent)
         const pos = edits.moved(end) + inner.length
         edits.replace(end, tokens[closeIdx].begin, inner + line.newLine(indent))
@@ -514,9 +534,9 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
     }
 
     /** Returns true if this is an expression that does nothing as a statement. */
-    function isValue({ begin, last, kind, isBlock }: Statement): boolean {
-        const outer = topLevel(tokens, begin, last + 1)
-        const lastKind = line.kindAt(last)!
+    function isValue({ startIdx, lastIdx, kind, isBlock }: Statement): boolean {
+        const outer = topLevel(tokens, startIdx, lastIdx + 1)
+        const lastKind = line.kindAt(lastIdx)!
         if (
             isBlock ||
             VOID_KINDS.has(kind) ||
@@ -525,100 +545,107 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
         ) {
             return false
         }
-        const expr = parsePostfix(tokens, begin, last + 1, e => line.isStructLiteral(e))
+        const expr = parsePostfix(tokens, startIdx, lastIdx + 1, e => line.isStructLiteral(e))
         const group = expr?.groups.at(-1)
-        if (!expr || !group || group.close !== last || line.kindAt(last) !== 'CLOSE_PAREN') {
-            const macro = group && line.macroName(group.open)
+        if (
+            !expr ||
+            !group ||
+            group.closeIdx !== lastIdx ||
+            line.kindAt(lastIdx) !== 'CLOSE_PAREN'
+        ) {
+            const macro = group && line.macroName(group.openIdx)
             return macro === undefined || PURE_MACROS.includes(macro)
         }
-        const macro = line.macroName(group.open)
+        const macro = line.macroName(group.openIdx)
         if (macro !== undefined) {
             return PURE_MACROS.includes(macro)
         }
         // constructors such as `Some(..)` are the only calls without an effect
-        return !line.isCall(group.open) || /^\p{Lu}/u.test(line.textOf(group.open - 1))
+        return !line.isCall(group.openIdx) || /^\p{Lu}/u.test(line.textOf(group.openIdx - 1))
     }
 
     /** Returns true if the value of the block that begins at this token is used. */
-    function hasValue(open: number): boolean {
-        const scope = line.blockScope(open) ?? ''
+    function hasValue(openIdx: number): boolean {
+        const scope = line.blockScope(openIdx) ?? ''
         if (VOID_SCOPES.includes(scope)) {
             return false
         }
-        const parent = parentOf(open)
-        const found = statementAt(parent.anchor, parent.block)
+        const parent = parentOf(openIdx)
+        const found = statementAt(parent.anchorIdx, parent.blockIdx)
         if (!found) {
             return true
         }
-        if (parent.anchor === open && found.kind === 'FN') {
-            const kinds = topLevel(tokens, found.begin, open).map(e => line.kindAt(e))
-            const where = kinds.indexOf('WHERE')
-            return kinds.slice(0, where === -1 ? undefined : where).includes('THIN_ARROW')
+        if (parent.anchorIdx === openIdx && found.kind === 'FN') {
+            const kinds = topLevel(tokens, found.startIdx, openIdx).map(e => line.kindAt(e))
+            const whereIdx = kinds.indexOf('WHERE')
+            return kinds.slice(0, whereIdx === -1 ? undefined : whereIdx).includes('THIN_ARROW')
         }
-        const isArm = line.kindAt(open - 1) === 'FAT_ARROW'
-        if (!found.isBlock || (parent.anchor !== open && !isArm)) {
+        const isArm = line.kindAt(openIdx - 1) === 'FAT_ARROW'
+        if (!found.isBlock || (parent.anchorIdx !== openIdx && !isArm)) {
             return true
         }
-        const close = nextSolid(found.last + 1)
-        const isLast = parent.block !== -1 && closeOf(tokens, parent.block) === close
-        return isLast && hasValue(parent.block)
+        const closeIdx = nextSolid(found.lastIdx + 1)
+        const isLast = parent.blockIdx !== -1 && closeOf(tokens, parent.blockIdx) === closeIdx
+        return isLast && hasValue(parent.blockIdx)
     }
 
     /** Finds the block around this one, and the token directly inside of it that leads here. */
-    function parentOf(open: number): { block: number; anchor: number } {
-        let anchor = open
-        let block = openBefore(tokens, open)
-        while (block !== -1 && !isStatementBlock(block)) {
-            anchor = block
-            block = openBefore(tokens, block)
+    function parentOf(openIdx: number): { blockIdx: number; anchorIdx: number } {
+        let anchorIdx = openIdx
+        let blockIdx = openBefore(tokens, openIdx)
+        while (blockIdx !== -1 && !isStatementBlock(blockIdx)) {
+            anchorIdx = blockIdx
+            blockIdx = openBefore(tokens, blockIdx)
         }
-        return { block, anchor }
+        return { blockIdx, anchorIdx }
     }
 
     /** Returns the last token of what the block is part of, which `;` is added to if needed. */
-    function blockEnd(open: number): number | undefined {
-        if (line.kindAt(open - 1) === 'FAT_ARROW') {
-            const close = closeOf(tokens, open)
-            return line.kindAt(close + 1) === 'COMMA' ? close + 1 : close
+    function blockEnd(openIdx: number): number | undefined {
+        if (line.kindAt(openIdx - 1) === 'FAT_ARROW') {
+            const closeIdx = closeOf(tokens, openIdx)
+            return line.kindAt(closeIdx + 1) === 'COMMA' ? closeIdx + 1 : closeIdx
         }
-        const parent = parentOf(open)
-        const found = statementAt(parent.anchor, parent.block)
+        const parent = parentOf(openIdx)
+        const found = statementAt(parent.anchorIdx, parent.blockIdx)
         if (!found) {
             return undefined
         }
         if (found.hasSemicolon) {
-            return nextSolid(found.last + 1)
+            return nextSolid(found.lastIdx + 1)
         }
         if (!found.isBlock) {
-            insertAfter(found.last, ';')
+            insertAfter(found.lastIdx, ';')
         }
-        return found.last
+        return found.lastIdx
     }
 
-    function leaveBlock(open: number, last: number): KeyEdit {
-        const isArm = line.kindAt(open - 1) === 'FAT_ARROW'
-        const isMultiLine = lineBreakBetween(open, closeOf(tokens, open))
-        const parent = parentOf(open)
-        const begin = isArm ? open : (statementAt(parent.anchor, parent.block)?.begin ?? open)
-        return beginLine(last, line.indentAt(tokens[begin].begin), isMultiLine && !isArm)
+    function leaveBlock(openIdx: number, lastIdx: number): KeyEdit {
+        const isArm = line.kindAt(openIdx - 1) === 'FAT_ARROW'
+        const isMultiLine = lineBreakBetween(openIdx, closeOf(tokens, openIdx))
+        const parent = parentOf(openIdx)
+        const startIdx = isArm
+            ? openIdx
+            : (statementAt(parent.anchorIdx, parent.blockIdx)?.startIdx ?? openIdx)
+        return beginLine(lastIdx, line.indentAt(tokens[startIdx].begin), isMultiLine && !isArm)
     }
 
     /** Begins a line after the given token, and optionally another before it. */
-    function beginLine(last: number, indent: string, isSeparate: boolean): KeyEdit {
-        let end = tokens[last].end
-        let next = last + 1
-        while (isComment(next) && !text.slice(end, tokens[next].begin).includes('\n')) {
-            end = tokens[next].end
-            next += 1
+    function beginLine(lastIdx: number, indent: string, isSeparate: boolean): KeyEdit {
+        let end = tokens[lastIdx].end
+        let nextIdx = lastIdx + 1
+        while (isComment(nextIdx) && !text.slice(end, tokens[nextIdx].begin).includes('\n')) {
+            end = tokens[nextIdx].end
+            nextIdx += 1
         }
-        const gapEnd = tokens[next]?.begin ?? text.length
+        const gapEnd = tokens[nextIdx]?.begin ?? text.length
         const gap = text.slice(end, gapEnd)
         const count = gap.split('\n').length - 1
         const before = (isSeparate ? ctx.eol : '') + line.newLine(indent)
-        const isEnd = next >= tokens.length || isClose(tokens[next])
+        const isEnd = nextIdx >= tokens.length || isClose(tokens[nextIdx])
         const gapIndent = count > 0 ? gap.slice(gap.lastIndexOf('\n') + 1) : indent
         let after = line.newLine(gapIndent)
-        if (next >= tokens.length) {
+        if (nextIdx >= tokens.length) {
             after = count > 0 ? ctx.eol : ''
         } else if (!isEnd && count > 1) {
             after = ctx.eol + after
@@ -649,7 +676,7 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
         return idx
     }
 
-    function lineBreakBetween(begin: number, end: number): boolean {
-        return text.slice(tokens[begin].begin, tokens[end].end).includes('\n')
+    function lineBreakBetween(startIdx: number, endIdx: number): boolean {
+        return text.slice(tokens[startIdx].begin, tokens[endIdx].end).includes('\n')
     }
 }

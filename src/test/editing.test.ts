@@ -53,7 +53,7 @@ async function type(marked: string, keys: string, language?: string): Promise<st
 /** Types without waiting for each key to be handled. */
 async function typeAtOnce(marked: string, keys: string): Promise<string> {
     const editor = await open(marked)
-    await Promise.all([...keys].map(text => commands.executeCommand('type', { text })))
+    await Promise.all([...keys].map(e => commands.executeCommand('type', { text: e })))
     await settle()
     return read(editor)
 }
@@ -281,7 +281,7 @@ suite('Editing', () => {
                 ],
             ]) {
                 const editor = await open('fn f() {\n    |\n}')
-                await Promise.all([...keys].map(text => commands.executeCommand('type', { text })))
+                await Promise.all([...keys].map(e => commands.executeCommand('type', { text: e })))
                 await settle()
                 assert.strictEqual(read(editor), `fn f() {\n    ${expected}\n}`)
             }

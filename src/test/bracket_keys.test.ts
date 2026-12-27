@@ -20,7 +20,7 @@ suite('Bracket Keys', () => {
             ['foo(bar(x|', ')', 'foo(bar(x)|'],
             ['foo(x|  )', ')', 'foo(x  )|'],
             ['foo[x|]', ')', 'foo[x)|]'],
-            ['f(|| { g(x^) }'.replace('||', '').replace('^', '|'), ')', 'f( { g(x)| }'],
+            ['f({ g(x|) }', ')', 'f({ g(x)| }'],
             ['fn f() {\n    a\n    |\n}', '}', 'fn f() {\n    a\n}|'],
             ['fn f() {\n    a|\n}', '}', 'fn f() {\n    a\n}|'],
             ['fn f() { if a { b| }', '}', 'fn f() { if a { b}| }'],

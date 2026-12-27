@@ -131,9 +131,16 @@ fn closure_block() -> u32 {
     let after = add(1);
     after
 }
+struct TheBigOne;
 
 fn closure_argument(items: Vec<u32>) -> u32 {
     let after = 1;
+    let names = customers.iter().filter(is_active).map(to_full_customer_name).sorted_by_key(name_length).collect();
+    let names = customers
+        .iter()
+        .filter(is_active)
+        .map(to_full_customer_name)
+        .sorted_by_key(name_length)
     after
 }
 

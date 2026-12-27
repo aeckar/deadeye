@@ -8,33 +8,41 @@ import { bracketRules } from '@/utils/bracket_keys'
 
 const PAIRS: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}', '"': '"' }
 
-const tokensOf = cached(rustLanguage.tokenize.bind(rustLanguage) as (text: string) => Token[])
+const tokensOf = cached((text: string): readonly Token[] => rustLanguage.tokenize(text))
 const scopesOf = cached((tokens: readonly Token[]) => rustScopes.extractScopes(tokens))
 
-type Options = {
+type TypingConfig = {
     readonly rules?: readonly KeyRule[]
     readonly limit?: number | null
     readonly eol?: string
 }
 
+/** An edit made by a rule, and what is needed to revert it. */
+type LastEdit = {
+    readonly found: KeyEdit
+    readonly keyIn: string
+    readonly text: string
+    readonly cursor: number
+}
+
 /** Types each key at `|` in Rust code, and returns the text with `|` at the cursor. */
-export function typeKeys(marked: string, keys: string, options: Options = {}): string {
-    const { rules = rustKeys.rules, limit = null, eol = '\n' } = options
+export function typeKeys(marked: string, keys: string, config: TypingConfig = {}): string {
+    const { rules = rustKeys.rules, limit = null, eol = '\n' } = config
     let cursor = marked.indexOf('|')
     let text = marked.slice(0, cursor) + marked.slice(cursor + 1)
-    let last: { found: KeyEdit; keyIn: string; text: string; cursor: number } | undefined
+    let last: LastEdit | null = null
     for (const keyIn of keys) {
         const { found: lastFound } = last ?? {}
         const isRepeated = lastFound?.isRevertible === true && last?.keyIn === keyIn
         if (lastFound?.skipsNext?.includes(keyIn)) {
-            last = undefined
+            last = null
             continue
         }
         if (isRepeated) {
             ;({ text, cursor } = last!)
         }
-        last = undefined
-        const old = { keyIn, text, cursor }
+        last = null
+        const old: Omit<LastEdit, 'found'> = { keyIn, text, cursor }
         let skipsKey = false
         const pool = keyEdits([...rules, ...bracketRules], flags => {
             const tokens = tokensOf(text)
@@ -86,7 +94,7 @@ export function typeKeys(marked: string, keys: string, options: Options = {}): s
 
 /** Remembers the last result. */
 function cached<T, R>(f: (arg: T) => R): (arg: T) => R {
-    let last: { arg: T; result: R } | undefined
+    let last: { arg: T; result: R } | null = null
     return arg => {
         if (last?.arg !== arg) {
             last = { arg, result: f(arg) }

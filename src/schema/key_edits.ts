@@ -70,16 +70,34 @@ export type KeyEdit = {
  */
 export type KeyRule = (ctx: KeyContext) => KeyEdit | undefined
 
-/** Specifies what keys do in a certain language. */
-export type KeyConfig = {
-    /** Applied in order, each to the result of the last. */
+/** @see {@link KeyRuleset} */
+export type KeyRulesetConfig = {
+    /** @see {@link KeyRuleset.rules} */
     readonly rules: readonly KeyRule[]
 
-    /** Files of the formatter that may specify the maximum length of a line, by precedence. */
+    /** @see {@link KeyRuleset.configFiles} */
     readonly configFiles: readonly string[]
 
-    /** Returns the maximum length of a line given the contents of a configuration file. */
+    /** @see {@link KeyRuleset.readLimit} */
     readonly readLimit: (contents: string) => number | undefined
+}
+
+/** Specifies what keys do in a certain language. */
+export class KeyRuleset {
+    private constructor(
+        /** Applied in order, each to the result of the last. */
+        readonly rules: readonly KeyRule[],
+
+        /** Files of the formatter that may specify the maximum length of a line, by precedence. */
+        readonly configFiles: readonly string[],
+
+        /** Returns the maximum length of a line given the contents of a configuration file. */
+        readonly readLimit: (contents: string) => number | undefined,
+    ) {}
+
+    static newInstance(cfg: KeyRulesetConfig): KeyRuleset {
+        return new this(cfg.rules, cfg.configFiles, cfg.readLimit)
+    }
 }
 
 /** How often a rule can be applied to a single key. */

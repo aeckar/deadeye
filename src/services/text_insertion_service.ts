@@ -32,14 +32,54 @@ import {
 } from 'vscode'
 
 /** An edit made by a rule, and what is needed to revert it. */
-type LastEdit = {
-    readonly document: TextDocument
-    readonly version: number
-    readonly keyIn: string
-    readonly cursor: number
-    readonly found: KeyEdit
-    readonly oldText: string
-    readonly oldCursor: number
+class LastEdit {
+    private version: number
+
+    private constructor(
+        private readonly document: TextDocument,
+        private readonly keyIn: string,
+        private readonly skipsNext: string,
+        private readonly isRevertible: boolean,
+        private cursor: number,
+
+        /** The text before the edit was made. */
+        readonly oldText: string,
+        readonly oldCursor: number,
+    ) {
+        this.version = document.version
+    }
+
+    static newInstance(
+        document: TextDocument,
+        keyIn: string,
+        found: KeyEdit,
+        oldText: string,
+        oldCursor: number,
+    ): LastEdit {
+        const { skipsNext = '', isRevertible = false, cursor } = found
+        return new this(document, keyIn, skipsNext, isRevertible, cursor, oldText, oldCursor)
+    }
+
+    /** Returns true if the document was not changed by anything else since. */
+    isCurrent(document: TextDocument): boolean {
+        return this.document === document && this.version === document.version
+    }
+
+    /** Returns true if this key does nothing if typed directly after the edit. */
+    ignores(keyIn: string): boolean {
+        return this.skipsNext.includes(keyIn)
+    }
+
+    /** Returns true if typing this key directly after the edit reverts it. */
+    isRevertedBy(keyIn: string, cursor: number): boolean {
+        return this.isRevertible && this.keyIn === keyIn && this.cursor === cursor
+    }
+
+    /** Must be called after the key itself is also inserted. */
+    addKey() {
+        this.version = this.document.version
+        this.cursor += this.keyIn.length
+    }
 }
 
 /** How long to wait for another extension in milliseconds, since typing is paused meanwhile. */
@@ -125,14 +165,7 @@ class TextInsertionService {
         const updated = canComplete && this.updateStrategy(editor, keyIn)
         // replaces selections, closes brackets, and supports multiple cursors
         await commands.executeCommand('default:type', args)
-        if (this.lastEdit) {
-            const { version } = this.lastEdit.document
-            this.lastEdit = {
-                ...this.lastEdit,
-                version,
-                cursor: this.lastEdit.cursor + keyIn.length,
-            }
-        }
+        this.lastEdit?.addKey()
         if (!updated || !this.strategy) {
             return
         }
@@ -161,12 +194,12 @@ class TextInsertionService {
                 return false
             }
             let isRepeated = false
-            if (last?.document === document && last.version === document.version) {
-                if (last.found.skipsNext?.includes(keyIn)) {
+            if (last?.isCurrent(document)) {
+                if (last.ignores(keyIn)) {
                     return true
                 }
                 const cursor = document.offsetAt(editor.selection.active)
-                if (last.found.isRevertible && last.keyIn === keyIn && last.cursor === cursor) {
+                if (last.isRevertedBy(keyIn, cursor)) {
                     isRepeated = await this.applyEdits(
                         editor,
                         [findEdit(docInfo.text, last.oldText)],
@@ -178,8 +211,8 @@ class TextInsertionService {
             const oldCursor = document.offsetAt(editor.selection.active)
             const limit = LineLimitService.get(document)
             const { insertSpaces, tabSize } = editor.options
-            const indent =
-                insertSpaces === false ? '\t' : ' '.repeat(Number(tabSize) || INDENT_SIZE)
+            const indentSize = typeof tabSize === 'number' ? tabSize : INDENT_SIZE
+            const indent = insertSpaces === false ? '\t' : ' '.repeat(indentSize)
             const eol = document.eol === EndOfLine.CRLF ? '\r\n' : '\n'
             const rules = [...(docInfo.langInfo.keys?.rules ?? []), ...bracketRules]
             const pool = keyEdits(rules, flags => ({
@@ -203,8 +236,7 @@ class TextInsertionService {
                 }
                 undoStopBefore = false // all are undone at once
                 if (found.skipsKey || found.isRevertible) {
-                    const { version } = document
-                    this.lastEdit = { document, version, keyIn, cursor, found, oldText, oldCursor }
+                    this.lastEdit = LastEdit.newInstance(document, keyIn, found, oldText, oldCursor)
                 }
                 if (found.skipsKey) {
                     return true

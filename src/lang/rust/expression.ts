@@ -38,10 +38,10 @@ const POSTFIX_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
     'BANG', // macro call
 ])
 
-/** The indices of a pair of brackets. `close` is -1 if there is no match in the given range. */
+/** The indices of a pair of brackets. `closeIdx` is -1 if there is no match in the given range. */
 export type Group = {
-    readonly open: number
-    readonly close: number
+    readonly openIdx: number
+    readonly closeIdx: number
 }
 
 /**
@@ -57,7 +57,7 @@ export type Postfix = {
     readonly groups: readonly Group[]
 
     /** The `|` that closes the parameters, if this is a closure. */
-    readonly closureParamsEnd?: number
+    readonly closureParamsEndIdx?: number
 }
 
 /** Returns how many more angle brackets are opened by this token than closed. */
@@ -78,27 +78,27 @@ export function angleDepth(tok: Token): number {
 /**
  * Returns the indices of every token that is not nested. Includes brackets, but not their contents.
  *
- * Stops at the first bracket that closes one opened before `begin`.
+ * Stops at the first bracket that closes one opened before `startIdx`.
  *
  * Angle brackets are only recognized if they are closed.
  */
-export function topLevel(tokens: readonly Token[], begin: number, end: number): number[] {
+export function topLevel(tokens: readonly Token[], startIdx: number, endIdx: number): number[] {
     const found: number[] = []
-    for (let idx = begin; idx < end && !isClose(tokens[idx]); ++idx) {
+    for (let idx = startIdx; idx < endIdx && !isClose(tokens[idx]); ++idx) {
         const { kind }: { kind: UnknownTokenKind } = tokens[idx]
         found.push(idx)
         if (isOpen(tokens[idx])) {
-            const close = closeOf(tokens, idx, end)
-            if (close === -1) {
+            const closeIdx = closeOf(tokens, idx, endIdx)
+            if (closeIdx === -1) {
                 break
             }
-            idx = close
+            idx = closeIdx
             found.push(idx)
         } else if (isOpenAngle(tokens, idx)) {
-            const close = anglesEnd(tokens, idx, end) - 1
-            idx = angleDepth(tokens[close]) < 0 ? close : idx
+            const closeIdx = anglesEnd(tokens, idx, endIdx) - 1
+            idx = angleDepth(tokens[closeIdx]) < 0 ? closeIdx : idx
         } else if (kind === 'OPEN_CLOSURE_PARAMS') {
-            while (idx + 1 < end && tokens[idx].kind !== ('CLOSE_CLOSURE_PARAMS' as string)) {
+            while (idx + 1 < endIdx && tokens[idx].kind !== ('CLOSE_CLOSURE_PARAMS' as string)) {
                 idx += 1
             }
         }
@@ -119,16 +119,16 @@ export function isOpenAngle(tokens: readonly Token[], idx: number): boolean {
     )
 }
 
-/** Returns the index after the angle bracket closing the one at `open`, or `end` if there is none. */
-export function anglesEnd(tokens: readonly Token[], open: number, end: number): number {
+/** Returns the index after the angle bracket closing the one at `openIdx`, or `endIdx` if there is none. */
+export function anglesEnd(tokens: readonly Token[], openIdx: number, endIdx: number): number {
     let depth = 0
-    for (let idx = open; idx < end; ++idx) {
+    for (let idx = openIdx; idx < endIdx; ++idx) {
         depth += angleDepth(tokens[idx])
         if (depth <= 0) {
             return idx + 1
         }
     }
-    return end
+    return endIdx
 }
 
 /**
@@ -138,36 +138,41 @@ export function anglesEnd(tokens: readonly Token[], open: number, end: number): 
  */
 export function parsePostfix(
     tokens: readonly Token[],
-    begin: number,
-    end: number,
-    isStructLiteral: (open: number) => boolean,
+    startIdx: number,
+    endIdx: number,
+    isStructLiteral: (openIdx: number) => boolean,
 ): Postfix | undefined {
-    let start = begin
-    while (start < end && PREFIX_KINDS.has(tokens[start].kind)) {
-        start += 1
+    let operandIdx = startIdx
+    while (operandIdx < endIdx && PREFIX_KINDS.has(tokens[operandIdx].kind)) {
+        operandIdx += 1
     }
-    if (start === end) {
+    if (operandIdx === endIdx) {
         return undefined
     }
-    let params = start
-    while (['MOVE', 'ASYNC'].includes(tokens[params]?.kind)) {
-        params += 1
+    let paramsIdx = operandIdx
+    while (['MOVE', 'ASYNC'].includes(tokens[paramsIdx]?.kind)) {
+        paramsIdx += 1
     }
-    if (params < end && tokens[params].kind === ('OPEN_CLOSURE_PARAMS' as string)) {
-        while (params < end && tokens[params].kind !== ('CLOSE_CLOSURE_PARAMS' as string)) {
-            params += 1
+    if (paramsIdx < endIdx && tokens[paramsIdx].kind === ('OPEN_CLOSURE_PARAMS' as string)) {
+        while (
+            paramsIdx < endIdx &&
+            tokens[paramsIdx].kind !== ('CLOSE_CLOSURE_PARAMS' as string)
+        ) {
+            paramsIdx += 1
         }
-        return params === end ? undefined : { dots: [], groups: [], closureParamsEnd: params }
+        return paramsIdx === endIdx
+            ? undefined
+            : { dots: [], groups: [], closureParamsEndIdx: paramsIdx }
     }
     const dots: number[] = []
     const groups: Group[] = []
-    for (const idx of topLevel(tokens, start, end)) {
+    for (const idx of topLevel(tokens, operandIdx, endIdx)) {
         const tok = tokens[idx]
         if (isOpen(tok)) {
             if (tok.kind === ('OPEN_CURLY' as string) && !isStructLiteral(idx)) {
                 return undefined
             }
-            groups.push({ open: idx, close: closeOf(tokens, idx, end) })
+            groups.push({ openIdx: idx, closeIdx: closeOf(tokens, idx, endIdx) })
         } else if (tok.kind === ('DOT' as string)) {
             dots.push(idx)
         } else if (!isClose(tok) && !POSTFIX_KINDS.has(tok.kind)) {

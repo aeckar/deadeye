@@ -7,11 +7,15 @@ import { Token } from '@/schema/syntax'
 import { toPascalCase, toScreamCase, toSnakeCase } from '@/utils/char_type'
 
 const WORDS = /(?:\p{XID_Continue}+\s+)*\p{XID_Continue}+$/u
+
+/** The declaration of an item, with its keyword and name captured. */
 const ITEM_NAME =
     /^\s*(?:pub(?:\([^)]*\))?\s+)?(struct|enum|union|trait|mod)\s+((?:\p{XID_Continue}+\s+)*\p{XID_Continue}+\s*)$/u
 
 /** Keywords that declare an item, which is not a field even if directly before `{`. */
 const ITEMS: readonly string[] = ['struct', 'enum', 'union', 'trait', 'mod']
+
+/** Keywords that declare a variable or constant. */
 const BINDINGS: readonly string[] = ['let', 'const', 'static']
 
 /** Keywords that may come before a name, but are not part of it. */

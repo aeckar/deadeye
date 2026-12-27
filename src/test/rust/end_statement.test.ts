@@ -4,10 +4,12 @@ import * as assert from 'assert'
 
 /** Asserts the result of typing in a function, given without its first level of indentation. */
 function assertIn(header: string, pool: readonly (readonly [string, string, string])[]) {
-    const wrap = (src: string) =>
-        `${header} {\n${src.replace(/^(?=.*\S)/gm, '    ')}\n}`.replace(/^\|$/gm, '    |')
     for (const [src, keys, expected] of pool) {
         assert.strictEqual(typeKeys(wrap(src), keys), wrap(expected), `${src} + ${keys}`)
+    }
+
+    function wrap(src: string): string {
+        return `${header} {\n${src.replace(/^(?=.*\S)/gm, '    ')}\n}`.replace(/^\|$/gm, '    |')
     }
 }
 
@@ -120,29 +122,21 @@ suite('Rust Statements', () => {
                 'impl A {\n    fn f(&self) -> i32 {\n        self.b\n    }\n\n    |\n}',
             ],
         )
-        assertIn(
-            'fn f() -> i32',
+        assertIn('fn f() -> i32', [
+            ['if a {\n    return b|\n}\nc', ';', 'if a {\n    return b;\n}\n\n|\nc'],
+            ['for a in b {\n    continue|\n}', ';', 'for a in b {\n    continue;\n}\n\n|'],
             [
-                ['if a {\n    return b|\n}\nc', ';', 'if a {\n    return b;\n}\n\n|\nc'],
-                ['for a in b {\n    continue|\n}', ';', 'for a in b {\n    continue;\n}\n\n|'],
-                [
-                    'let x = if a {\n    1|\n} else {\n    2\n}',
-                    ';',
-                    'let x = if a {\n    1\n} else {\n    2\n};\n\n|',
-                ],
-                [
-                    'let x = b.map(|c| {\n    c.d\n})'.replace('|c|', '<c>'),
-                    '',
-                    'let x = b.map(|c| {\n    c.d\n})'.replace('|c|', '<c>'),
-                ].slice(0, 0) as never,
-                [
-                    'match a {\n    b => {\n        return c|\n    }\n    d => {}\n}',
-                    ';',
-                    'match a {\n    b => {\n        return c;\n    }\n    |\n    d => {}\n}',
-                ],
-                ['let Some(a) = b else { return| };', ';', 'let Some(a) = b else { return; };\n|'],
-            ].filter(e => e.length !== 0) as [string, string, string][],
-        )
+                'let x = if a {\n    1|\n} else {\n    2\n}',
+                ';',
+                'let x = if a {\n    1\n} else {\n    2\n};\n\n|',
+            ],
+            [
+                'match a {\n    b => {\n        return c|\n    }\n    d => {}\n}',
+                ';',
+                'match a {\n    b => {\n        return c;\n    }\n    |\n    d => {}\n}',
+            ],
+            ['let Some(a) = b else { return| };', ';', 'let Some(a) = b else { return; };\n|'],
+        ])
     })
 
     test('blocks are not left after a call, or if they have no value', () => {
@@ -160,11 +154,7 @@ suite('Rust Statements', () => {
     test('blocks on a single line are expanded', () => {
         assertIn('fn f()', [
             ['if a { save(b|) }', ';', 'if a {\n    save(b);\n    |\n}'],
-            [
-                'a.b(move || { save(b<) })'.replace('||', '').replace('<', '|'),
-                ';',
-                'a.b(move  {\n    save(b);\n    |\n})',
-            ],
+            ['a.b(async { save(c|) })', ';', 'a.b(async {\n    save(c);\n    |\n})'],
         ])
     })
 

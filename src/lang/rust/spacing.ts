@@ -116,9 +116,16 @@ export function spaceRustSymbols(ctx: KeyContext): KeyEdit | undefined {
      */
     function isExcluded(): boolean {
         let isInBlock = false
-        for (let open = openBefore(tokens, idx); open !== -1; open = openBefore(tokens, open)) {
-            const isBlock = tokens[open].kind === ('OPEN_CURLY' as string)
-            const kinds = [tokens[open - 1]?.kind, tokens[open - 2]?.kind] as UnknownTokenKind[]
+        for (
+            let openIdx = openBefore(tokens, idx);
+            openIdx !== -1;
+            openIdx = openBefore(tokens, openIdx)
+        ) {
+            const isBlock = tokens[openIdx].kind === ('OPEN_CURLY' as string)
+            const kinds = [
+                tokens[openIdx - 1]?.kind,
+                tokens[openIdx - 2]?.kind,
+            ] as UnknownTokenKind[]
             if (
                 kinds[0] === 'HASH' || // attribute
                 (kinds[0] === 'BANG' && kinds[1] === 'HASH') ||
@@ -169,13 +176,13 @@ export function spaceRustSymbols(ctx: KeyContext): KeyEdit | undefined {
     /** Returns true if the `>` before the cursor closes generic arguments. */
     function closesAngle(): boolean {
         let depth = 0
-        for (let pos = idx; pos >= 0; --pos) {
-            const { kind }: { kind: UnknownTokenKind } = tokens[pos]
+        for (let curIdx = idx; curIdx >= 0; --curIdx) {
+            const { kind }: { kind: UnknownTokenKind } = tokens[curIdx]
             if (kind === 'SEMICOLON' || kind === 'OPEN_CURLY' || kind === 'CLOSE_CURLY') {
                 return false
             }
-            if (angleDepth(tokens[pos]) < 0 || isOpenAngle(tokens, pos)) {
-                depth += angleDepth(tokens[pos])
+            if (angleDepth(tokens[curIdx]) < 0 || isOpenAngle(tokens, curIdx)) {
+                depth += angleDepth(tokens[curIdx])
                 if (depth >= 0) {
                     return true
                 }

@@ -1,5 +1,5 @@
 import log from '@/logger'
-import { KeyConfig } from '@/schema/key_edits'
+import { KeyRuleset } from '@/schema/key_edits'
 import LanguageInfoService from '@/services/language_info_service'
 import { ExtensionContext, TextDocument, Uri, window, workspace } from 'vscode'
 
@@ -50,8 +50,8 @@ class LineLimitService {
     /** Returns the maximum length of a line, or `null` if there is none. */
     static get(document: TextDocument): number | null {
         const { languageId } = document
-        const config = LanguageInfoService.get(languageId)?.keys
-        if (!config) {
+        const ruleset = LanguageInfoService.get(languageId)?.keys
+        if (!ruleset) {
             return null
         }
         const folder = folderOf(document)
@@ -60,7 +60,7 @@ class LineLimitService {
             const limit = this.limits.get(key)
             if (limit === undefined) {
                 this.limits.set(key, null)
-                void this.load(key, folder, config)
+                void this.load(key, folder, ruleset)
             } else if (limit !== null) {
                 return limit
             }
@@ -72,9 +72,9 @@ class LineLimitService {
         return (typeof ruler === 'object' ? ruler?.column : ruler) ?? null
     }
 
-    private static async load(key: string, folder: Uri, config: KeyConfig): Promise<void> {
+    private static async load(key: string, folder: Uri, ruleset: KeyRuleset): Promise<void> {
         const { limits } = this
-        const limit = await findLimit(folder, config)
+        const limit = await findLimit(folder, ruleset)
         if (limits === this.limits) {
             limits.set(key, limit) // no file has changed since
         }
@@ -100,9 +100,9 @@ function folderOf(document: TextDocument): Uri | undefined {
 }
 
 /** Only the nearest configuration file is used, even if it does not specify a limit. */
-async function findLimit(folder: Uri, config: KeyConfig): Promise<number | null> {
+async function findLimit(folder: Uri, ruleset: KeyRuleset): Promise<number | null> {
     while (true) {
-        for (const file of config.configFiles) {
+        for (const file of ruleset.configFiles) {
             let contents: string
             try {
                 const bytes = await workspace.fs.readFile(Uri.joinPath(folder, file))
@@ -110,7 +110,7 @@ async function findLimit(folder: Uri, config: KeyConfig): Promise<number | null>
             } catch {
                 continue // does not exist
             }
-            const limit = config.readLimit(contents) ?? null
+            const limit = ruleset.readLimit(contents) ?? null
             log.info(`Line limit in ${folder.path}/${file}: ${limit}`)
             return limit
         }

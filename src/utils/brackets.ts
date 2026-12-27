@@ -14,16 +14,16 @@ export function isClose(tok: Token | undefined): boolean {
     return tok !== undefined && CLOSE_KINDS.has(tok.kind)
 }
 
-/** Returns the index of the bracket closing the one at `open`, or -1 if there is none. */
-export function closeOf(tokens: readonly Token[], open: number, end = tokens.length): number {
+/** Returns the index of the bracket closing the one at `openIdx`, or -1 if there is none. */
+export function closeOf(tokens: readonly Token[], openIdx: number, endIdx = tokens.length): number {
     let depth = 0
-    for (let idx = open; idx < end; ++idx) {
+    for (let idx = openIdx; idx < endIdx; ++idx) {
         if (isOpen(tokens[idx])) {
             depth += 1
         } else if (isClose(tokens[idx])) {
             depth -= 1
             if (depth === 0) {
-                return tokens[idx].bracketHash === ~tokens[open].bracketHash ? idx : -1
+                return tokens[idx].bracketHash === ~tokens[openIdx].bracketHash ? idx : -1
             }
         }
     }
@@ -31,9 +31,9 @@ export function closeOf(tokens: readonly Token[], open: number, end = tokens.len
 }
 
 /** Returns the index of the nearest bracket enclosing the given index, or -1 if there is none. */
-export function openBefore(tokens: readonly Token[], pos: number): number {
+export function openBefore(tokens: readonly Token[], startIdx: number): number {
     let depth = 0
-    for (let idx = pos - 1; idx >= 0; --idx) {
+    for (let idx = startIdx - 1; idx >= 0; --idx) {
         if (isClose(tokens[idx])) {
             depth += 1
         } else if (isOpen(tokens[idx])) {

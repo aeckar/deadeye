@@ -17,12 +17,12 @@ export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
         return undefined
     }
     const line = Line.newInstance(ctx)
-    const { tokens, cursor, cursorIdx: close } = line
-    const open = openBefore(tokens, close)
+    const { tokens, cursor, cursorIdx: closeIdx } = line
+    const openIdx = openBefore(tokens, closeIdx)
     if (
-        line.kindAt(close - 1) !== 'COMMA' ||
-        !['OPEN_PAREN', 'OPEN_BRAC'].includes(line.kindAt(open) ?? '') ||
-        closeOf(tokens, open) !== close ||
+        line.kindAt(closeIdx - 1) !== 'COMMA' ||
+        !['OPEN_PAREN', 'OPEN_BRAC'].includes(line.kindAt(openIdx) ?? '') ||
+        closeOf(tokens, openIdx) !== closeIdx ||
         ctx.scopesAt(cursor).some(e => ['fnParams', 'macroRules', 'procMacro'].includes(e.kind))
     ) {
         return undefined
@@ -32,41 +32,41 @@ export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
         const range = ctx.text[cursor - 1] === ',' ? ' ..' : '..'
         return edits.replace(cursor, cursor, range, true).finish({ skipsKey: true })
     }
-    const { begin: closeBegin } = tokens[close]
-    const isVertical = line.endsLine(open)
+    const { begin: closeBegin } = tokens[closeIdx]
+    const isVertical = line.endsLine(openIdx)
     if (isVertical) {
         const text = line.newLine(line.indentAt(closeBegin))
-        edits.replace(tokens[close - 1].end, closeBegin, text, true)
+        edits.replace(tokens[closeIdx - 1].end, closeBegin, text, true)
     } else {
-        edits.replace(tokens[close - 1].begin, closeBegin, '', true) // leftover comma
+        edits.replace(tokens[closeIdx - 1].begin, closeBegin, '', true) // leftover comma
     }
-    let last = close
-    while (line.kindAt(last + 1) === 'QMARK') {
-        last += 1
+    let lastIdx = closeIdx
+    while (line.kindAt(lastIdx + 1) === 'QMARK') {
+        lastIdx += 1
     }
-    const { end } = tokens[last]
+    const { end } = tokens[lastIdx]
     const skipped = end - closeBegin
-    if (line.kindAt(last + 1) !== 'DOT') {
+    if (line.kindAt(lastIdx + 1) !== 'DOT') {
         return edits.finish({ skipped, isRevertible: true })
     }
-    if (line.endsLine(last)) {
-        const text = line.newLine(line.indentAt(tokens[last + 1].begin))
+    if (line.endsLine(lastIdx)) {
+        const text = line.newLine(line.indentAt(tokens[lastIdx + 1].begin))
         return edits
             .replace(end, end, text, false)
             .finish({ skipped: skipped + text.length, isRevertible: true })
     }
 
     // Give every call in this line its own
-    const first = line.firstInLine(open)
+    const firstIdx = line.firstInLine(openIdx)
     const dots = isVertical ? [] : dotsBefore()
-    const isContinued = isVertical || line.kindAt(first) === 'DOT'
-    const indent = line.indentAt(tokens[isVertical ? close : open].begin)
+    const isContinued = isVertical || line.kindAt(firstIdx) === 'DOT'
+    const indent = line.indentAt(tokens[isVertical ? closeIdx : openIdx].begin)
     const text = isContinued ? line.newLine(indent) : line.newInnerLine(indent)
     for (const idx of dots) {
         edits.replace(line.gapBefore(idx), tokens[idx].begin, text)
     }
     edits.replace(end, end, text, false)
-    for (const idx of topLevel(tokens, last + 1, tokens.length)) {
+    for (const idx of topLevel(tokens, lastIdx + 1, tokens.length)) {
         const kind = line.kindAt(idx)!
         if (line.endsLine(idx - 1) || kind === 'SEMICOLON' || kind === 'COMMA') {
             break
@@ -80,8 +80,8 @@ export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
     /** Returns every `.` before the list in the same line, except for one after a short name. */
     function dotsBefore(): number[] {
         const found: number[] = []
-        let idx = open - 1
-        while (idx >= first) {
+        let idx = openIdx - 1
+        while (idx >= firstIdx) {
             const kind = line.kindAt(idx)!
             if (kind === 'CLOSE_PAREN' || kind === 'CLOSE_BRAC') {
                 idx = openBefore(tokens, idx)
@@ -92,10 +92,10 @@ export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
             }
             idx -= 1
         }
-        if (found[0] === first) {
+        if (found[0] === firstIdx) {
             found.shift() // already on its own line
-        } else if (idx < first && found.length > 0) {
-            const width = tokens[found[0]].begin - tokens[first].begin
+        } else if (idx < firstIdx && found.length > 0) {
+            const width = tokens[found[0]].begin - tokens[firstIdx].begin
             if (width <= ctx.indent.length) {
                 found.shift()
             }

@@ -46,27 +46,32 @@ const SIMPLE_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
 ])
 
 /** The index of the argument containing the format string, by macro. */
-export const FORMAT_MACROS: ReadonlyMap<string, number> = new Map([
-    ...[
-        'eprint',
-        'eprintln',
-        'format',
-        'format_args',
-        'print',
-        'println',
-        'panic',
-        'unreachable',
-        'todo',
-        'unimplemented',
-        'debug',
-        'error',
-        'info',
-        'trace',
-        'warn',
-    ].map(e => [e, 0] as const),
-    ...['assert', 'debug_assert', 'write', 'writeln', 'log'].map(e => [e, 1] as const),
-    ...['assert_eq', 'assert_ne', 'debug_assert_eq', 'debug_assert_ne'].map(e => [e, 2] as const),
-])
+const FORMAT_MACROS: Readonly<Record<string, number>> = {
+    eprint: 0,
+    eprintln: 0,
+    format: 0,
+    format_args: 0,
+    print: 0,
+    println: 0,
+    panic: 0,
+    unreachable: 0,
+    todo: 0,
+    unimplemented: 0,
+    debug: 0,
+    error: 0,
+    info: 0,
+    trace: 0,
+    warn: 0,
+    assert: 1,
+    debug_assert: 1,
+    write: 1,
+    writeln: 1,
+    log: 1,
+    assert_eq: 2,
+    assert_ne: 2,
+    debug_assert_eq: 2,
+    debug_assert_ne: 2,
+}
 
 /** Collects edits while keeping track of where they move the cursor. */
 export class Edits {
@@ -101,7 +106,7 @@ export class Edits {
     finish(flags: Partial<KeyEdit> & { skipped?: number } = {}): KeyEdit {
         const { skipped = 0, skipsKey = false, ...rest } = flags
         const edits: LineEdit[] = []
-        for (const edit of this.edits.sort((a, b) => a.begin - b.begin || a.end - b.end)) {
+        for (const edit of this.edits.sort(byPosition)) {
             const last = edits.at(-1)
             if (last?.end === edit.begin) {
                 const text = last.text + edit.text
@@ -116,6 +121,10 @@ export class Edits {
             skipsKey,
             ...rest,
         }
+
+        function byPosition(a: LineEdit, b: LineEdit): number {
+            return a.begin === b.begin ? a.end - b.end : a.begin - b.begin
+        }
     }
 }
 
@@ -124,25 +133,32 @@ export class Line {
     readonly text: string
     readonly tokens: readonly Token[]
     readonly cursor: number
+    readonly keyIn: string
+
+    /** The maximum length of a line, or `null` if there is none. */
+    readonly limit: number | null
 
     /** Offsets of the line, excluding the line separator. */
     readonly begin: number
     readonly end: number
 
     /** The index of the first token that begins in this line. */
-    readonly first: number
+    readonly firstIdx: number
 
     /** The index after the last token that begins in this line. */
-    readonly last: number
+    readonly lastIdx: number
 
     /** The index after the last token that begins before the cursor. */
     readonly cursorIdx: number
 
     /** The string literal containing the cursor. */
-    readonly string: Token | undefined
+    readonly string: Token | null = null
 
     /** The leading whitespace. */
     readonly indent: string
+
+    /** A single level of indentation. */
+    readonly innerIndent: string
 
     /** The number of characters by which the key makes this line longer. */
     readonly keyWidth: number
@@ -150,19 +166,27 @@ export class Line {
     /** The maximum width of arguments and chains on a single line. */
     readonly short: number
 
-    private constructor(readonly ctx: KeyContext) {
-        const { text, tokens, cursor, keyIn } = ctx
+    private readonly eol: string
+    private readonly scopesAt: KeyContext['scopesAt']
+
+    private constructor(ctx: KeyContext) {
+        const { text, tokens, cursor, keyIn, limit } = ctx
         this.text = text
         this.tokens = tokens
         this.cursor = cursor
+        this.keyIn = keyIn
+        this.limit = limit
+        this.eol = ctx.eol
+        this.scopesAt = ctx.scopesAt
+        this.innerIndent = ctx.indent
         this.begin = text.lastIndexOf('\n', cursor - 1) + 1
         const end = text.indexOf('\n', cursor)
         this.end = end === -1 ? text.length : end
         if (text[this.end - 1] === '\r' && this.end > cursor) {
             this.end -= 1
         }
-        this.first = Token.indexFrom(tokens, this.begin)
-        this.last = Token.indexFrom(tokens, this.end)
+        this.firstIdx = Token.indexFrom(tokens, this.begin)
+        this.lastIdx = Token.indexFrom(tokens, this.end)
         this.cursorIdx = Token.indexFrom(tokens, cursor)
         const tok = tokens[this.cursorIdx - 1]
         if (tok && tok.end > cursor && STRING_KINDS.has(tok.kind)) {
@@ -171,7 +195,7 @@ export class Line {
         this.indent = this.indentAt(cursor)
         const isTypedOver = keyIn === text[cursor] && REST.test(keyIn) && keyIn !== '{'
         this.keyWidth = isTypedOver || keyIn === ' ' ? 0 : 1
-        this.short = Math.floor((ctx.limit ?? Infinity) * SHORT_RATIO)
+        this.short = Math.floor((limit ?? Infinity) * SHORT_RATIO)
     }
 
     static newInstance(ctx: KeyContext): Line {
@@ -179,24 +203,23 @@ export class Line {
     }
 
     get isTooLong(): boolean {
-        const { limit } = this.ctx
-        return limit !== null && this.length > limit
+        return this.limit !== null && this.length > this.limit
     }
 
     /** The length of this line after the key is inserted, excluding a trailing space. */
     get length(): number {
         const text = this.text.slice(this.begin, this.end)
-        return (this.ctx.keyIn === ' ' ? text.trimEnd() : text).length + this.keyWidth
+        return (this.keyIn === ' ' ? text.trimEnd() : text).length + this.keyWidth
     }
 
     /** Returns the text of the line break and indentation for a new line. */
     newLine(indent = this.indent): string {
-        return this.ctx.eol + indent
+        return this.eol + indent
     }
 
     /** Returns the text of the line break and indentation for a new line, one level deeper. */
     newInnerLine(indent = this.indent): string {
-        return this.newLine(indent + this.ctx.indent)
+        return this.newLine(indent + this.innerIndent)
     }
 
     /** Returns the leading whitespace of the line at the given offset. */
@@ -230,13 +253,13 @@ export class Line {
     }
 
     /** Returns the kind of block opened by the given `{`. */
-    blockScope(open: number): string | undefined {
-        const { end } = this.tokens[open]
-        return this.ctx.scopesAt(end).find(e => e.begin === end)?.kind
+    blockScope(openIdx: number): string | undefined {
+        const { end } = this.tokens[openIdx]
+        return this.scopesAt(end).find(e => e.begin === end)?.kind
     }
 
-    isStructLiteral(open: number): boolean {
-        return this.blockScope(open) === 'structLiteral'
+    isStructLiteral(openIdx: number): boolean {
+        return this.blockScope(openIdx) === 'structLiteral'
     }
 
     /** Returns true if there is a line break directly after the given token. */
@@ -246,10 +269,16 @@ export class Line {
     }
 
     /** Returns the name of the macro that these brackets belong to. */
-    macroName(open: number): string | undefined {
-        return this.kindAt(open - 1) === 'BANG' && this.kindAt(open - 2) === 'ID'
-            ? this.textOf(open - 2)
+    macroName(openIdx: number): string | undefined {
+        return this.kindAt(openIdx - 1) === 'BANG' && this.kindAt(openIdx - 2) === 'ID'
+            ? this.textOf(openIdx - 2)
             : undefined
+    }
+
+    /** Returns the index of the format string in the arguments of a macro. */
+    formatIdx(openIdx: number): number | undefined {
+        const macro = this.macroName(openIdx) ?? ''
+        return Object.hasOwn(FORMAT_MACROS, macro) ? FORMAT_MACROS[macro] : undefined
     }
 
     /**
@@ -258,10 +287,10 @@ export class Line {
      *
      * The values given to a macro such as `println!` share a line if all are simple.
      */
-    lastSeparateItem(open: number, end: number): number {
-        const formatIdx = FORMAT_MACROS.get(this.macroName(open) ?? '')
+    lastSeparateItem(openIdx: number, endIdx: number): number {
+        const formatIdx = this.formatIdx(openIdx)
         return formatIdx !== undefined &&
-            this.itemsIn(open, end)
+            this.itemsIn(openIdx, endIdx)
                 .slice(formatIdx + 1)
                 .every(e => this.isSimple(...e))
             ? formatIdx
@@ -273,64 +302,72 @@ export class Line {
      *
      * This applies if every item is short, and also simple if these are the arguments of a call.
      */
-    isPacked(open: number, end: number): boolean {
-        const kind = this.kindAt(open)
+    isPacked(openIdx: number, endIdx: number): boolean {
+        const kind = this.kindAt(openIdx)
         return (
             kind !== 'OPEN_CURLY' &&
-            this.itemsIn(open, end).every(
-                ([begin, itemEnd]) =>
-                    this.widthOf(begin, itemEnd) <= SHORT_ITEM_WIDTH &&
-                    (kind === 'OPEN_BRAC' || this.isSimple(begin, itemEnd)),
+            this.itemsIn(openIdx, endIdx).every(
+                e =>
+                    this.widthOf(...e) <= SHORT_ITEM_WIDTH &&
+                    (kind === 'OPEN_BRAC' || this.isSimple(...e)),
             )
         )
     }
 
     /** Returns the indices of the first token and after the last token for each item in a list. */
-    itemsIn(open: number, end: number): [number, number][] {
-        const commas = topLevel(this.tokens, open + 1, end).filter(e => this.kindAt(e) === 'COMMA')
-        return [open, ...commas].map((e, idx) => [e + 1, commas[idx] ?? end])
+    itemsIn(openIdx: number, endIdx: number): [number, number][] {
+        const items: [number, number][] = []
+        let startIdx = openIdx + 1
+        for (const idx of topLevel(this.tokens, startIdx, endIdx)) {
+            if (this.kindAt(idx) === 'COMMA') {
+                items.push([startIdx, idx])
+                startIdx = idx + 1
+            }
+        }
+        items.push([startIdx, endIdx])
+        return items
     }
 
     /** Returns true if these tokens do not include any brackets, paths, or binary operators. */
-    isSimple(begin: number, end: number): boolean {
-        return this.tokens.slice(begin, end).every(e => SIMPLE_KINDS.has(e.kind))
+    isSimple(startIdx: number, endIdx: number): boolean {
+        return this.tokens.slice(startIdx, endIdx).every(e => SIMPLE_KINDS.has(e.kind))
     }
 
-    private widthOf(begin: number, end: number): number {
-        return end > begin ? this.tokens[end - 1].end - this.tokens[begin].begin : 0
+    private widthOf(startIdx: number, endIdx: number): number {
+        return endIdx > startIdx ? this.tokens[endIdx - 1].end - this.tokens[startIdx].begin : 0
     }
 
     /** Returns true if Rustfmt puts a comma after the last item when each is on its own line. */
-    allowsTrailingComma(open: number, itemBegin: number): boolean {
-        const macro = this.macroName(open)
-        if (this.kindAt(open) === 'OPEN_CURLY') {
-            return this.kindAt(itemBegin) !== 'RANGE' // `..Default::default()`
+    allowsTrailingComma(openIdx: number, itemStartIdx: number): boolean {
+        const macro = this.macroName(openIdx)
+        if (this.kindAt(openIdx) === 'OPEN_CURLY') {
+            return this.kindAt(itemStartIdx) !== 'RANGE' // `..Default::default()`
         }
         for (
-            let outer = macro === 'vec' ? openBefore(this.tokens, open) : open;
-            outer !== -1;
-            outer = openBefore(this.tokens, outer)
+            let outerIdx = macro === 'vec' ? openBefore(this.tokens, openIdx) : openIdx;
+            outerIdx !== -1;
+            outerIdx = openBefore(this.tokens, outerIdx)
         ) {
-            if (this.kindAt(outer - 1) === 'BANG') {
+            if (this.kindAt(outerIdx - 1) === 'BANG') {
                 return false // may not be allowed in the arguments of a macro
             }
-            if (this.kindAt(outer) === 'OPEN_CURLY' && !this.isStructLiteral(outer)) {
+            if (this.kindAt(outerIdx) === 'OPEN_CURLY' && !this.isStructLiteral(outerIdx)) {
                 break
             }
         }
         return (
-            this.kindAt(open) !== 'OPEN_PAREN' ||
+            this.kindAt(openIdx) !== 'OPEN_PAREN' ||
             macro !== undefined ||
-            this.isCall(open) ||
-            topLevel(this.tokens, open + 1, itemBegin).some(e => this.kindAt(e) === 'COMMA')
+            this.isCall(openIdx) ||
+            topLevel(this.tokens, openIdx + 1, itemStartIdx).some(e => this.kindAt(e) === 'COMMA')
         )
     }
 
     /** Returns true if these are the arguments or parameters of a function, instead of a tuple. */
-    isCall(open: number): boolean {
-        const kind = this.kindAt(open - 1)
+    isCall(openIdx: number): boolean {
+        const kind = this.kindAt(openIdx - 1)
         return (
-            this.kindAt(open) === 'OPEN_PAREN' &&
+            this.kindAt(openIdx) === 'OPEN_PAREN' &&
             kind !== undefined &&
             (OPERAND_KINDS.has(kind) || kind === 'CLOSE_ANGLE' || kind === 'SHR')
         )
