@@ -252,7 +252,7 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
         }
         const begin = cursor - item.length
         return edits
-            .replace(begin, cursor, item.name + ';' + line.newLine(), true)
+            .replace(begin, cursor, item.name + ';' + ctx.eol + line.newLine(), true)
             .finish({ skipsKey: true, skipsNext: NEW_LINE_KEYS, isRevertible: true })
     }
 

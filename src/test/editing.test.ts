@@ -219,6 +219,36 @@ suite('Editing', () => {
         assert.strictEqual(await type('|', 'x '), 'extern "C|" ')
     })
 
+    test('two spaces begin the next item, unless they complete a shorthand', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        for (const [src, keys, expected] of [
+            ['struct A {\n    b: u8|\n}', '  c', 'struct A {\n    b: u8,\n    c|\n}'],
+            [
+                'fn f() {\n    g(\n        a|\n    );\n}',
+                '  ',
+                'fn f() {\n    g(\n        a,\n        |\n    );\n}',
+            ],
+            ['struct A {\n    b: u8|\n}', '   ', 'struct A {\n    b: u8,\n}\n\n|'],
+            ['struct A {\n    |\n}', 'first name  ', 'struct A {\n    first_name: Type|\n}'],
+            [
+                'fn f() {\n    g(\n        |\n    );\n}',
+                'if  ',
+                'fn f() {\n    g(\n        if | {}\n    );\n}',
+            ],
+        ]) {
+            assert.strictEqual(await type(src, keys), expected)
+        }
+        const editor = await open('struct A {\n    b: u8|\n}')
+        await commands.executeCommand('type', { text: ' ' })
+        await commands.executeCommand('type', { text: ' ' })
+        await settle()
+        await commands.executeCommand('undo')
+        await settle()
+        assert.strictEqual(read(editor), 'struct A {\n    b: u8 |\n}')
+    })
+
     test('the shorthand is restored if a refactoring is unavailable', async function () {
         if (!canType) {
             this.skip()
@@ -348,7 +378,7 @@ suite('Editing', () => {
         for (const [keys, expected] of [
             ['struct my type  a', 'struct MyType {\n    a|\n}'],
             ['mod my mod  ', 'mod my_mod {\n    |\n}'],
-            ['pub struct my type;', 'pub struct MyType;\n|'],
+            ['pub struct my type;', 'pub struct MyType;\n\n|'],
         ]) {
             assert.strictEqual(await typeAtOnce('|', keys), expected)
         }

@@ -400,6 +400,86 @@ suite('Rust Line Breaks', () => {
         }
     })
 
+    test('two spaces begin the next item the same way as a comma', () => {
+        for (const src of [
+            'fn f() {\n    foo(\n        a|\n    );\n}',
+            'fn f() {\n    foo(\n        a,\n        b(c)|\n    );\n}',
+            'fn f() {\n    let x = Point {\n        a: 1|\n    };\n}',
+            'struct A {\n    b: Vec<u8>|\n}',
+            "struct A {\n    b: &'a str|\n}",
+            'enum A {\n    B { c: u8 }|\n}',
+            'fn f() {\n    match a {\n        b => c|\n    }\n}',
+            'fn f() {\n    match a {\n        b => {\n            c()|\n        }\n    }\n}',
+            'fn f() {\n    match a {\n        b => {\n            c()|\n        }\n        d => e,\n    }\n}',
+        ]) {
+            const expected = type(src, ',')
+            assert.notStrictEqual(expected, src.replace('|', ',|'), src)
+            assert.strictEqual(type(src, '  '), expected, src)
+        }
+    })
+
+    test('spaces on the last line of a list do the same as a semicolon', () => {
+        for (const src of [
+            'struct A {\n    x: u8,\n    y: u8,\n    |\n}',
+            'struct A {\n    x: u8,\n   |\n}',
+            'struct A {\n    x: u8, // a\n    |\n}\n\nfn f() {}',
+            'enum A {\n    B,\n    |\n}',
+            'fn f() {\n    foo(\n        a,\n        |\n    )\n}',
+            'fn f() {\n    foo(\n        a,\n        |\n    );\n    b();\n}',
+            'fn f() {\n    let x = Point {\n        a,\n        |\n    }\n}',
+            'fn f() {\n    match a {\n        b => {}\n        |\n    }\n}',
+        ]) {
+            const expected = typeKeys(src, ';')
+            assert.notStrictEqual(expected, src.replace('|', ';|'), src)
+            assert.strictEqual(type(src, ' '), expected, src)
+            assert.strictEqual(type(src, '  '), expected, src) // typed once too often
+        }
+    })
+
+    test('lists are left by the first space that is not ignored', () => {
+        for (const [src, keys, expected] of [
+            ['struct A {\n    x: u8|\n}', '   ', 'struct A {\n    x: u8,\n}\n\n|'],
+            ['struct A {\n    x: u8|\n}', ', ', 'struct A {\n    x: u8,\n    |\n}'],
+            ['struct A {\n    x: u8|\n}', ',  ', 'struct A {\n    x: u8,\n}\n\n|'],
+            ['struct A {\n    x: u8|\n}', '  y', 'struct A {\n    x: u8,\n    y|\n}'],
+
+            // the statement cannot be ended here
+            ['fn f(\n    a: u8,\n    |\n)', ' ', 'fn f(\n    a: u8,\n)|'],
+            ['fn f(\n    a: u8,\n    |\n) {}', ' ', 'fn f(\n    a: u8,\n)| {}'],
+            [
+                'fn f() {\n    if a(\n        b,\n        |\n    ) {}\n}',
+                ' ',
+                'fn f() {\n    if a(\n        b,\n    )| {}\n}',
+            ],
+
+            // not a list, unfinished, or not on the last line
+            ['foo(\n    a,\n    |', ' ', 'foo(\n    a,\n     |'],
+            ['foo(\n    |\n)', ' ', 'foo(\n     |\n)'],
+            ['foo(\n    a +\n    |\n)', ' ', 'foo(\n    a +\n     |\n)'],
+            ['foo(\n    a,\n    |\n    b,\n)', ' ', 'foo(\n    a,\n     |\n    b,\n)'],
+            ['fn f() {\n    if a {}\n    |\n}', ' ', 'fn f() {\n    if a {}\n     |\n}'],
+        ]) {
+            assert.strictEqual(type(src, keys), expected, src)
+        }
+    })
+
+    test('two spaces are typed as usual where a comma does not begin a line', () => {
+        for (const src of [
+            'fn f() {\n    foo(a|);\n}',
+            'fn f() {\n    a|\n}',
+            'fn f() {\n    foo(\n        a +|\n    );\n}',
+            'fn f() {\n    foo(\n        if|\n    );\n}',
+            'fn f() {\n    foo(\n        a,|\n    );\n}',
+            'fn f() {\n    foo(\n        |\n    );\n}',
+            'fn f() {\n    foo(\n        "a|"\n    );\n}',
+            'fn f() {\n    foo(\n        a // b|\n    );\n}',
+            'fn f() {\n    foo(\n        a|,\n        b\n    );\n}',
+            'fn f() {\n    let x = [\n        1, 2|\n    ];\n}',
+        ]) {
+            assert.strictEqual(type(src, '  '), src.replace('|', '  |'), src)
+        }
+    })
+
     test('closing brackets leave a list with one item per line', () => {
         for (const [src, keys, expected] of [
             ['foo(\n    a|\n);', ')', 'foo(\n    a,\n)|;'],

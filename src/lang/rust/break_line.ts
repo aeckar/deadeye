@@ -1,4 +1,5 @@
 //! Breaks long lines the same way as Rustfmt, as closely as is possible for unfinished code.
+import { endRustStatement } from '@/lang/rust/end_statement'
 import {
     angleDepth,
     anglesEnd,
@@ -23,6 +24,14 @@ const CONTINUE_KEYS = ',.&|{)}]'
 
 /** Keys that end an item in a list. */
 const END_KEYS = ',)}]'
+
+/** Tokens other than operands that an item in a list may end with. */
+const ITEM_END_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
+    'CLOSE_ANGLE',
+    'SHR',
+    'CLOSE_CURLY',
+    'LIFETIME',
+])
 
 /** Contents of these are not formatted, or may not be Rust at all. */
 const EXCLUDED_SCOPES: readonly string[] = [
@@ -82,7 +91,9 @@ export function breakRustLine(ctx: KeyContext): KeyEdit | undefined {
         return undefined
     }
     const line = Line.newInstance(ctx)
-    if (!CONTINUE_KEYS.includes(keyIn) && !line.isTooLong && !ctx.isNested) {
+    // begins the next item after another space, or ends the list on a blank line
+    const isRepeatedSpace = keyIn === ' ' && /\s/.test(ctx.text[ctx.cursor - 1] ?? '')
+    if (!CONTINUE_KEYS.includes(keyIn) && !isRepeatedSpace && !line.isTooLong && !ctx.isNested) {
         return undefined // avoid any further work for most keys
     }
     const { tokens, firstIdx, lastIdx, cursorIdx, cursor, string } = line
@@ -115,9 +126,9 @@ export function breakRustLine(ctx: KeyContext): KeyEdit | undefined {
     }
     if (line.isTooLong && END_KEYS.includes(keyIn)) {
         // the cursor is about to leave this line, so this is the last chance to break it
-        return breakLongLine(line) ?? continueLine(line, enclosingIdx)
+        return breakLongLine(line) ?? continueLine(line, enclosingIdx, ctx)
     }
-    return continueLine(line, enclosingIdx) ?? (isLong ? breakLongLine(line) : undefined)
+    return continueLine(line, enclosingIdx, ctx) ?? (isLong ? breakLongLine(line) : undefined)
 }
 
 /** Returns the maximum length of a line, according to a `rustfmt.toml` file. */
@@ -131,7 +142,7 @@ export function readRustLimit(contents: string): number | undefined {
 // =============================================================================================
 
 /** Applies regardless of the length of the line. */
-function continueLine(line: Line, enclosingIdx: number): KeyEdit | undefined {
+function continueLine(line: Line, enclosingIdx: number, ctx: KeyContext): KeyEdit | undefined {
     const { tokens, firstIdx, cursor, cursorIdx, keyIn } = line
     const edits = Edits.newInstance(cursor)
     const prev = tokens[cursorIdx - 1]
@@ -141,13 +152,19 @@ function continueLine(line: Line, enclosingIdx: number): KeyEdit | undefined {
     if (!prev) {
         return undefined
     }
+    const itemEnd = keyIn === ' ' ? prev.end : cursor // leaves out the first of two spaces
     switch (keyIn) {
         case ',':
             return isLineEnd ? nextItem() : undefined
+        case ' ':
+            if (!isLineEnd) {
+                return undefined
+            }
+            return isBlank ? endList() : nextItemAfterSpace()
         case ')':
         case ']':
         case '}':
-            return isLineEnd ? leaveList() : undefined
+            return isLineEnd ? leaveList(keyIn) : undefined
         case '.':
             return isNested ? undefined : nextCall()
         case '&':
@@ -186,9 +203,41 @@ function continueLine(line: Line, enclosingIdx: number): KeyEdit | undefined {
             return undefined
         }
         const indent = line.indentAt(tokens[enclosingIdx + 1].begin)
+        // a space is often typed after a comma, but after two spaces it is meant to end the list
+        const skipsNext = keyIn === ' ' ? '\n' : NEW_LINE_KEYS
         return edits
-            .replace(cursor, cursor, ',' + line.newLine(indent), true)
-            .finish({ skipsKey: true, skipsNext: NEW_LINE_KEYS })
+            .replace(itemEnd, cursor, ',' + line.newLine(indent), true)
+            .finish({ skipsKey: true, skipsNext })
+    }
+
+    /** Does the same as `,` once a second space is typed after an item. */
+    function nextItemAfterSpace(): KeyEdit | undefined {
+        const isItemEnd = OPERAND_KINDS.has(prev.kind) || ITEM_END_KINDS.has(prev.kind)
+        return isItemEnd && line.text.slice(prev.end, cursor) === ' ' ? nextItem() : undefined
+    }
+
+    /** Does the same as `;` on the last line of a list, if the statement can be ended there. */
+    function endList(): KeyEdit | undefined {
+        const isClosure = line.kindAt(enclosingIdx - 1) === 'CLOSE_CLOSURE_PARAMS'
+        if (!isLastItem() || !isAfterItem() || isClosure) {
+            return undefined
+        }
+        const left = leaveList(line.textOf(cursorIdx))
+        // the parameters of a function are followed by its return type or body
+        if (!left || ctx.scopesAt(cursor).some(e => e.kind === 'fnParams')) {
+            return left
+        }
+        const ended = endRustStatement({ ...ctx, keyIn: ';', isRepeated: false })
+        return ended ? { ...ended, isRevertible: false } : left // only `;` can be typed again
+    }
+
+    /** Returns true if the previous line completes an item, ignoring comments. */
+    function isAfterItem(): boolean {
+        let idx = cursorIdx - 1
+        while (idx > enclosingIdx && COMMENT_KINDS.has(tokens[idx].kind)) {
+            idx -= 1
+        }
+        return ['COMMA', 'CLOSE_CURLY'].includes(line.kindAt(idx) ?? '')
     }
 
     /** Moves the cursor past the block of a match arm, since no comma is needed after it. */
@@ -198,6 +247,7 @@ function continueLine(line: Line, enclosingIdx: number): KeyEdit | undefined {
         const text = isLastArm ? line.newLine(line.indentAt(end)) : ''
         const skipped = end - cursor + text.length
         return edits
+            .replace(itemEnd, cursor, '', true)
             .replace(end, end, text)
             .finish({ skipsKey: true, skipsNext: isLastArm ? NEW_LINE_KEYS : '', skipped })
     }
@@ -210,15 +260,16 @@ function continueLine(line: Line, enclosingIdx: number): KeyEdit | undefined {
             : undefined
     }
 
-    function leaveList(): KeyEdit | undefined {
+    /** Moves the cursor past the bracket that ends the list, if it is the given one. */
+    function leaveList(closer: string): KeyEdit | undefined {
         const close = tokens[cursorIdx]
         if (isLastItem() && line.kindAt(enclosingIdx - 1) === 'CLOSE_CLOSURE_PARAMS') {
             return leaveClosure()
         }
-        if (!isLastItem() || line.text[close.begin] !== keyIn) {
+        if (!isLastItem() || line.text[close.begin] !== closer) {
             return undefined
         }
-        if (keyIn === '}') {
+        if (closer === '}') {
             const scope = line.blockScope(enclosingIdx) ?? ''
             if (!LIST_SCOPES.includes(scope) || (scope === 'match' && !isBlank)) {
                 return undefined

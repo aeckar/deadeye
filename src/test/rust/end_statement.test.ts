@@ -177,10 +177,11 @@ suite('Rust Statements', () => {
 
     test('names of types and modules are formatted', () => {
         assertTyped(
-            ['|', 'struct my struct;', 'struct MyStruct;\n|'],
-            ['|', 'pub struct my struct ;', 'pub struct MyStruct;\n|'],
-            ['|', 'pub(crate) struct HTTPServer;', 'pub(crate) struct HTTPServer;\n|'],
-            ['|', 'mod my mod;', 'mod my_mod;\n|'],
+            ['|', 'struct my struct;', 'struct MyStruct;\n\n|'],
+            ['|', 'pub struct my struct ;', 'pub struct MyStruct;\n\n|'],
+            ['|', 'pub(crate) struct HTTPServer;', 'pub(crate) struct HTTPServer;\n\n|'],
+            ['|', 'mod my mod;', 'mod my_mod;\n\n|'],
+            ['mod a {\n    |\n}', 'struct my struct;', 'mod a {\n    struct MyStruct;\n\n    |\n}'],
             ['enum my enum|', ';', 'enum my enum;|'],
             ['struct A(u8|)', ';', 'struct A(u8);\n|'],
         )
