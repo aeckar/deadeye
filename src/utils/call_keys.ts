@@ -27,7 +27,8 @@ export type CallKeysConfig = {
  * Moves the cursor past the closing bracket when `.` is typed where another item is expected,
  * or where the first argument of a call is.
  *
- * If a call already follows, it is moved to the line after the new one.
+ * If a call already follows, it is moved to the line after the new one. The new one also begins
+ * a line if it continues a chain with one call per line.
  *
  * Typing `.` again reverts this and inserts the range operator, if the language has one.
  */
@@ -74,8 +75,13 @@ function moveCall(ctx: KeyContext, cfg: CallKeysConfig): KeyEdit | undefined {
     }
     const { end } = tokens[lastIdx]
     const skipped = end - closeBegin
+    const firstIdx = line.firstInLine(openIdx)
+    const isInChain = line.kindAt(firstIdx) === 'DOT' && openBefore(tokens, openIdx) < firstIdx
     if (line.kindAt(lastIdx + 1) !== 'DOT') {
-        return edits.finish({ skipped, isRevertible })
+        const text = isInChain ? line.newLine(line.indentAt(tokens[openIdx].begin)) : ''
+        return edits
+            .replace(end, end, text, false)
+            .finish({ skipped: skipped + text.length, isRevertible })
     }
     if (line.endsLine(lastIdx)) {
         const text = line.newLine(line.indentAt(tokens[lastIdx + 1].begin))
@@ -85,9 +91,8 @@ function moveCall(ctx: KeyContext, cfg: CallKeysConfig): KeyEdit | undefined {
     }
 
     // Give every call in this line its own
-    const firstIdx = line.firstInLine(openIdx)
     const dots = isVertical ? [] : dotsBefore()
-    const isContinued = isVertical || line.kindAt(firstIdx) === 'DOT'
+    const isContinued = isVertical || isInChain
     const indent = line.indentAt(tokens[isVertical ? closeIdx : openIdx].begin)
     const text = isContinued ? line.newLine(indent) : line.newInnerLine(indent)
     for (const idx of dots) {
