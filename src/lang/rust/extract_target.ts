@@ -1,3 +1,4 @@
+import rustGrammar from '@/lang/rust/grammar'
 import rustLanguage from '@/lang/rust/syntax'
 import { Token, TokenKind, UnknownTokenKind } from '@/schema/syntax'
 
@@ -26,29 +27,6 @@ const SIGIL_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
     'ASTERISK',
     'BANG',
     'MINUS',
-])
-
-/** Tokens that may end an operand. */
-export const OPERAND_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
-    'ID',
-    'META_ID',
-    'RAW_IDENT',
-    'SELF',
-    'SELF_TY',
-    'AWAIT',
-    'TRUE',
-    'FALSE',
-    'INTEGER',
-    'FLOAT',
-    'CHAR',
-    'BYTE_CHAR',
-    'STRING',
-    'BYTE_STRING',
-    'RAW_STRING',
-    'RAW_BYTE_STRING',
-    'CLOSE_PAREN',
-    'CLOSE_BRAC',
-    'QMARK',
 ])
 
 /**
@@ -139,7 +117,9 @@ function findTargetBound(tokens: readonly Token[], startIdx: number, step: 1 | -
     /** Returns `true` if the token is a sigil between two operands. */
     function isInfix(idx: number): boolean {
         return (
-            SIGIL_KINDS.has(tokens[idx].kind) && idx > 0 && OPERAND_KINDS.has(tokens[idx - 1].kind)
+            SIGIL_KINDS.has(tokens[idx].kind) &&
+            idx > 0 &&
+            rustGrammar.operandKinds.has(tokens[idx - 1].kind)
         )
     }
 

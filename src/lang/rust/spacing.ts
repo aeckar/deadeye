@@ -1,11 +1,10 @@
 //! Adds the spaces that Rustfmt puts around symbols while typing.
-import { angleDepth, isOpenAngle } from '@/lang/rust/expression'
-import { OPERAND_KINDS } from '@/lang/rust/extract_target'
-import { Edits } from '@/lang/rust/line'
+import rustGrammar from '@/lang/rust/grammar'
 import { KeyContext, KeyEdit } from '@/schema/key_edits'
 import { Token, UnknownTokenKind } from '@/schema/syntax'
 import { isInText } from '@/utils/bracket_keys'
 import { openBefore } from '@/utils/brackets'
+import { Edits } from '@/utils/line'
 
 /** The last characters of every symbol that may need a space after it. */
 const SYMBOLS = '=+-*/%&|^!<>,:{'
@@ -168,7 +167,7 @@ export function spaceRustSymbols(ctx: KeyContext): KeyEdit | undefined {
         }
         const isType = kind === 'PLUS' || kind === 'OR' || kind === 'EQUALS'
         return (
-            OPERAND_KINDS.has(prevKind) ||
+            rustGrammar.operandKinds.has(prevKind) ||
             (isType && ['LIFETIME', 'CLOSE_ANGLE', 'SHR', 'CLOSE_CURLY'].includes(prevKind))
         )
     }
@@ -181,8 +180,11 @@ export function spaceRustSymbols(ctx: KeyContext): KeyEdit | undefined {
             if (kind === 'SEMICOLON' || kind === 'OPEN_CURLY' || kind === 'CLOSE_CURLY') {
                 return false
             }
-            if (angleDepth(tokens[curIdx]) < 0 || isOpenAngle(tokens, curIdx)) {
-                depth += angleDepth(tokens[curIdx])
+            if (
+                rustGrammar.angleDepth(tokens[curIdx]) < 0 ||
+                rustGrammar.isOpenAngle(tokens, curIdx)
+            ) {
+                depth += rustGrammar.angleDepth(tokens[curIdx])
                 if (depth >= 0) {
                     return true
                 }

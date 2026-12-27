@@ -1,9 +1,9 @@
-import { topLevel } from '@/lang/rust/expression'
-import { OPERAND_KINDS } from '@/lang/rust/extract_target'
-import { Edits, Line } from '@/lang/rust/line'
+import rustGrammar from '@/lang/rust/grammar'
+import { RustLine } from '@/lang/rust/line'
 import { KeyContext, KeyEdit } from '@/schema/key_edits'
 import { closeOf, openBefore } from '@/utils/brackets'
 import { isInText } from '@/utils/bracket_keys'
+import { Edits } from '@/utils/line'
 
 /**
  * Moves the cursor past the closing bracket when `.` is typed where another item is expected,
@@ -17,7 +17,7 @@ export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
     if (ctx.keyIn !== '.' || isInText(ctx)) {
         return undefined
     }
-    const line = Line.newInstance(ctx)
+    const line = RustLine.newInstance(ctx)
     const { tokens, cursor, cursorIdx: closeIdx } = line
     const openIdx = openBefore(tokens, closeIdx)
     const isEmpty = openIdx === closeIdx - 1
@@ -70,7 +70,7 @@ export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
         edits.replace(line.gapBefore(idx), tokens[idx].begin, text)
     }
     edits.replace(end, end, text, false)
-    for (const idx of topLevel(tokens, lastIdx + 1, tokens.length)) {
+    for (const idx of line.topLevel(lastIdx + 1, tokens.length)) {
         const kind = line.kindAt(idx)!
         if (line.endsLine(idx - 1) || kind === 'SEMICOLON' || kind === 'COMMA') {
             break
@@ -91,7 +91,11 @@ export function callAfterList(ctx: KeyContext): KeyEdit | undefined {
                 idx = openBefore(tokens, idx)
             } else if (kind === 'DOT') {
                 found.unshift(idx)
-            } else if (!OPERAND_KINDS.has(kind) && kind !== 'PATH_SEP' && kind !== 'BANG') {
+            } else if (
+                !rustGrammar.operandKinds.has(kind) &&
+                kind !== 'PATH_SEP' &&
+                kind !== 'BANG'
+            ) {
                 break
             }
             idx -= 1

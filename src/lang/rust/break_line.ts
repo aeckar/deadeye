@@ -1,20 +1,13 @@
 //! Breaks long lines the same way as Rustfmt, as closely as is possible for unfinished code.
 import { endRustStatement } from '@/lang/rust/end_statement'
-import {
-    angleDepth,
-    anglesEnd,
-    Group,
-    isOpenAngle,
-    parsePostfix,
-    Postfix,
-    topLevel,
-} from '@/lang/rust/expression'
-import { OPERAND_KINDS } from '@/lang/rust/extract_target'
-import { Edits, Line, NEW_LINE_KEYS, REST, STRING_KINDS } from '@/lang/rust/line'
+import { Group, parsePostfix, Postfix } from '@/lang/rust/expression'
+import rustGrammar, { LIST_SCOPES, MACRO_SCOPES } from '@/lang/rust/grammar'
+import { RustLine, STRING_KINDS } from '@/lang/rust/line'
 import rustLanguage from '@/lang/rust/syntax'
 import { KeyContext, KeyEdit } from '@/schema/key_edits'
 import { Token, UnknownTokenKind } from '@/schema/syntax'
 import { closeOf, isClose, isOpen, openBefore } from '@/utils/brackets'
+import { Edits, NEW_LINE_KEYS, REST } from '@/utils/line'
 
 /** The maximum width of the fields of a nested struct literal on a single line. */
 const STRUCT_WIDTH = 18
@@ -34,22 +27,7 @@ const ITEM_END_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
 ])
 
 /** Contents of these are not formatted, or may not be Rust at all. */
-const EXCLUDED_SCOPES: readonly string[] = [
-    'macroRules',
-    'macroArm',
-    'macroArmParams',
-    'procMacro',
-    'useImport',
-]
-
-/** Blocks where each item is on its own line. */
-const LIST_SCOPES: readonly string[] = [
-    'struct',
-    'enum',
-    'enumEntryStruct',
-    'structLiteral',
-    'match',
-]
+const EXCLUDED_SCOPES: readonly string[] = [...MACRO_SCOPES, 'useImport']
 
 const COMMENT_KINDS: ReadonlySet<UnknownTokenKind> = new Set(['LINE_COMMENT', 'BLOCK_COMMENT'])
 
@@ -90,7 +68,7 @@ export function breakRustLine(ctx: KeyContext): KeyEdit | undefined {
     if (keyIn.length !== 1 || keyIn === '\n' || keyIn === '\r') {
         return undefined
     }
-    const line = Line.newInstance(ctx)
+    const line = RustLine.newInstance(ctx)
     // begins the next item after another space, or ends the list on a blank line
     const isRepeatedSpace = keyIn === ' ' && /\s/.test(ctx.text[ctx.cursor - 1] ?? '')
     if (!CONTINUE_KEYS.includes(keyIn) && !isRepeatedSpace && !line.isTooLong && !ctx.isNested) {
@@ -142,7 +120,7 @@ export function readRustLimit(contents: string): number | undefined {
 // =============================================================================================
 
 /** Applies regardless of the length of the line. */
-function continueLine(line: Line, enclosingIdx: number, ctx: KeyContext): KeyEdit | undefined {
+function continueLine(line: RustLine, enclosingIdx: number, ctx: KeyContext): KeyEdit | undefined {
     const { tokens, firstIdx, cursor, cursorIdx, keyIn } = line
     const edits = Edits.newInstance(cursor)
     const prev = tokens[cursorIdx - 1]
@@ -212,7 +190,7 @@ function continueLine(line: Line, enclosingIdx: number, ctx: KeyContext): KeyEdi
 
     /** Does the same as `,` once a second space is typed after an item. */
     function nextItemAfterSpace(): KeyEdit | undefined {
-        const isItemEnd = OPERAND_KINDS.has(prev.kind) || ITEM_END_KINDS.has(prev.kind)
+        const isItemEnd = rustGrammar.operandKinds.has(prev.kind) || ITEM_END_KINDS.has(prev.kind)
         return isItemEnd && line.text.slice(prev.end, cursor) === ' ' ? nextItem() : undefined
     }
 
@@ -278,9 +256,9 @@ function continueLine(line: Line, enclosingIdx: number, ctx: KeyContext): KeyEdi
         if (close.begin - line.indentAt(close.begin).length !== lineBeginAt(close.begin)) {
             return undefined
         }
-        const commas = topLevel(tokens, enclosingIdx + 1, cursorIdx).filter(
-            e => line.kindAt(e) === 'COMMA',
-        )
+        const commas = line
+            .topLevel(enclosingIdx + 1, cursorIdx)
+            .filter(e => line.kindAt(e) === 'COMMA')
         const itemStartIdx = (commas.at(-1) ?? enclosingIdx) + 1
         const needsComma =
             itemStartIdx < cursorIdx &&
@@ -293,7 +271,11 @@ function continueLine(line: Line, enclosingIdx: number, ctx: KeyContext): KeyEdi
     }
 
     function nextCall(): KeyEdit | undefined {
-        if (prev.end !== cursor || !OPERAND_KINDS.has(prev.kind) || prev.begin < line.begin) {
+        if (
+            prev.end !== cursor ||
+            !rustGrammar.operandKinds.has(prev.kind) ||
+            prev.begin < line.begin
+        ) {
             return undefined
         }
         if (prev.kind === ('INTEGER' as string)) {
@@ -315,7 +297,7 @@ function continueLine(line: Line, enclosingIdx: number, ctx: KeyContext): KeyEdi
         }
         // `a.b(` can only be continued if `.b(` begins its own line
         const startIdx = Token.indexFrom(tokens, lineBeginAt(tokens[openIdx].begin))
-        const isChain = topLevel(tokens, startIdx, openIdx).some(e => line.kindAt(e) === 'DOT')
+        const isChain = line.topLevel(startIdx, openIdx).some(e => line.kindAt(e) === 'DOT')
         if (isChain && line.kindAt(startIdx) !== 'DOT') {
             return undefined
         }
@@ -329,7 +311,7 @@ function continueLine(line: Line, enclosingIdx: number, ctx: KeyContext): KeyEdi
             !isOperator ||
             cursorIdx - 2 <= firstIdx ||
             line.text.slice(prev.begin, cursor) !== keyIn ||
-            !OPERAND_KINDS.has(operand.kind)
+            !rustGrammar.operandKinds.has(operand.kind)
         ) {
             return undefined
         }
@@ -370,7 +352,7 @@ function continueLine(line: Line, enclosingIdx: number, ctx: KeyContext): KeyEdi
 }
 
 /** Returns true if the item ends inside of closure parameters or angle brackets. */
-function isUnclosed({ tokens }: Line, startIdx: number, endIdx: number): boolean {
+function isUnclosed({ tokens }: RustLine, startIdx: number, endIdx: number): boolean {
     const item = tokens.slice(startIdx, endIdx)
     const params = item.filter(e => e.kind.endsWith('_CLOSURE_PARAMS')).at(-1)
     if (params?.kind === ('OPEN_CLOSURE_PARAMS' as string)) {
@@ -378,8 +360,8 @@ function isUnclosed({ tokens }: Line, startIdx: number, endIdx: number): boolean
     }
     let depth = 0
     for (let idx = startIdx; idx < endIdx; ++idx) {
-        if (tokens[idx].kind !== ('OPEN_ANGLE' as string) || isOpenAngle(tokens, idx)) {
-            depth += angleDepth(tokens[idx])
+        if (tokens[idx].kind !== ('OPEN_ANGLE' as string) || rustGrammar.isOpenAngle(tokens, idx)) {
+            depth += rustGrammar.angleDepth(tokens[idx])
         }
     }
     return depth > 0
@@ -390,7 +372,7 @@ function isUnclosed({ tokens }: Line, startIdx: number, endIdx: number): boolean
 // =============================================================================================
 
 /** Breaks the outermost construct in the line that would be broken by Rustfmt. */
-function breakLongLine(line: Line): KeyEdit | undefined {
+function breakLongLine(line: RustLine): KeyEdit | undefined {
     const { tokens, firstIdx, lastIdx, cursor, cursorIdx } = line
     const edits = Edits.newInstance(cursor)
     if (line.string && line.string.begin < line.begin) {
@@ -400,7 +382,7 @@ function breakLongLine(line: Line): KeyEdit | undefined {
     // Undo moving the expression below `=`, unless the whole expression fits there
     const isMoved = ASSIGN_KINDS.has(line.kindAt(firstIdx - 1) ?? 'UNKNOWN') && firstIdx < cursorIdx
     let indent = isMoved ? line.indentAt(tokens[firstIdx - 1].begin) : line.indent
-    const outer = topLevel(tokens, firstIdx, lastIdx)
+    const outer = line.topLevel(firstIdx, lastIdx)
     const packed = line.isTooLong ? breakPackedLine(line) : undefined
     if (packed) {
         return packed
@@ -420,7 +402,7 @@ function breakLongLine(line: Line): KeyEdit | undefined {
     }
     let marker: UnknownTokenKind | null = null
     let isHeader = false
-    for (const idx of topLevel(tokens, startIdx, lastIdx)) {
+    for (const idx of line.topLevel(startIdx, lastIdx)) {
         const { kind }: { kind: UnknownTokenKind } = tokens[idx]
         if (ASSIGN_KINDS.has(kind) || PREFIX_KINDS.has(kind) || HEADER_KINDS.has(kind)) {
             startIdx = idx + 1
@@ -440,7 +422,7 @@ function breakLongLine(line: Line): KeyEdit | undefined {
         startIdx += 1
     }
     let endIdx = startIdx
-    for (const idx of topLevel(tokens, startIdx, lastIdx)) {
+    for (const idx of line.topLevel(startIdx, lastIdx)) {
         const kind = line.kindAt(idx)!
         const isBlock = kind === 'OPEN_CURLY' && !line.isStructLiteral(idx)
         if (kind === 'SEMICOLON' || kind === 'COMMA' || (isBlock && isHeader)) {
@@ -464,7 +446,7 @@ function breakLongLine(line: Line): KeyEdit | undefined {
     function breakSignature(fnIdx: number): KeyEdit | undefined {
         let openIdx = fnIdx + 2
         if (line.kindAt(openIdx) === 'OPEN_ANGLE') {
-            openIdx = anglesEnd(tokens, openIdx, lastIdx)
+            openIdx = rustGrammar.anglesEnd(tokens, openIdx, lastIdx)
         }
         return line.kindAt(openIdx) === 'OPEN_PAREN' ? breakList(openIdx, true) : undefined
     }
@@ -473,12 +455,14 @@ function breakLongLine(line: Line): KeyEdit | undefined {
         if (!line.isTooLong) {
             return undefined
         }
-        const operators = topLevel(tokens, startIdx, endIdx).filter(
-            e =>
-                ['AND_AND', 'OR_OR'].includes(line.kindAt(e)!) &&
-                e > startIdx &&
-                OPERAND_KINDS.has(tokens[e - 1].kind),
-        )
+        const operators = line
+            .topLevel(startIdx, endIdx)
+            .filter(
+                e =>
+                    ['AND_AND', 'OR_OR'].includes(line.kindAt(e)!) &&
+                    e > startIdx &&
+                    rustGrammar.operandKinds.has(tokens[e - 1].kind),
+            )
         const alternatives = operators.filter(e => line.kindAt(e) === 'OR_OR')
         const pool = alternatives.length > 0 ? alternatives : operators
         if (pool.length === 0) {
@@ -589,7 +573,7 @@ function breakLongLine(line: Line): KeyEdit | undefined {
             if (isClose(tokens[rootIdx]) || openBefore(tokens, firstIdx) >= rootIdx) {
                 return
             }
-            const marker = topLevel(tokens, rootIdx, firstIdx).filter(e => {
+            const marker = line.topLevel(rootIdx, firstIdx).filter(e => {
                 const kind = line.kindAt(e)!
                 return ASSIGN_KINDS.has(kind) || PREFIX_KINDS.has(kind) || HEADER_KINDS.has(kind)
             })
@@ -675,9 +659,9 @@ function breakLongLine(line: Line): KeyEdit | undefined {
         if (macro !== undefined && kind === 'OPEN_CURLY') {
             return false
         }
-        const commas = topLevel(tokens, openIdx + 1, contentsEndIdx).filter(
-            e => line.kindAt(e) === 'COMMA',
-        )
+        const commas = line
+            .topLevel(openIdx + 1, contentsEndIdx)
+            .filter(e => line.kindAt(e) === 'COMMA')
         if (
             commas.length === 0 &&
             kind === 'OPEN_PAREN' &&
@@ -686,7 +670,10 @@ function breakLongLine(line: Line): KeyEdit | undefined {
         ) {
             return false // `(a + b)`
         }
-        if (kind === 'OPEN_BRAC' && OPERAND_KINDS.has(line.kindAt(openIdx - 1) ?? 'UNKNOWN')) {
+        if (
+            kind === 'OPEN_BRAC' &&
+            rustGrammar.operandKinds.has(line.kindAt(openIdx - 1) ?? 'UNKNOWN')
+        ) {
             return false // `a[b]`
         }
         const itemStartIdx = (commas.at(-1) ?? openIdx) + 1
@@ -781,7 +768,7 @@ function breakLongLine(line: Line): KeyEdit | undefined {
 }
 
 /** Moves the last item to the next line, if it is in a list with as many items as fit in a line. */
-function breakPackedLine(line: Line): KeyEdit | undefined {
+function breakPackedLine(line: RustLine): KeyEdit | undefined {
     const { tokens, firstIdx, cursor, cursorIdx } = line
     const openIdx = openBefore(tokens, firstIdx)
     if (openIdx === -1) {
@@ -801,7 +788,7 @@ function breakPackedLine(line: Line): KeyEdit | undefined {
 }
 
 /** Continues a string literal in the next line using `\`, which excludes the line break from it. */
-function breakString(line: Line, tok: Token): KeyEdit | undefined {
+function breakString(line: RustLine, tok: Token): KeyEdit | undefined {
     const { text, cursor, keyIn } = line
     const isContinued = tok.begin < line.begin
     const contentBegin = isContinued

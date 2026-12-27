@@ -1,25 +1,14 @@
 //! Ends the statement at the cursor when `;` is typed.
-import { angleDepth, anglesEnd, isOpenAngle, parsePostfix, topLevel } from '@/lang/rust/expression'
-import { OPERAND_KINDS } from '@/lang/rust/extract_target'
-import { Edits, Line, NEW_LINE_KEYS } from '@/lang/rust/line'
+import { parsePostfix } from '@/lang/rust/expression'
+import rustGrammar, { LIST_SCOPES, MACRO_SCOPES } from '@/lang/rust/grammar'
+import { RustLine } from '@/lang/rust/line'
 import { matchItemName } from '@/lang/rust/match_name'
 import { KeyContext, KeyEdit } from '@/schema/key_edits'
 import { UnknownTokenKind } from '@/schema/syntax'
 import { isInText } from '@/utils/bracket_keys'
 import { closeOf, isClose, isOpen, openBefore } from '@/utils/brackets'
 import { TRIVIA } from '@/utils/constants'
-
-/** Contents of these may not be Rust at all. */
-const EXCLUDED_SCOPES: readonly string[] = ['macroRules', 'macroArm', 'macroArmParams', 'procMacro']
-
-/** Blocks where each item is separated by a comma, instead of consisting of statements. */
-const LIST_SCOPES: readonly string[] = [
-    'struct',
-    'enum',
-    'enumEntryStruct',
-    'structLiteral',
-    'match',
-]
+import { Edits, NEW_LINE_KEYS } from '@/utils/line'
 
 /** Blocks that never have a value. */
 const VOID_SCOPES: readonly string[] = [
@@ -233,14 +222,14 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
         return undefined
     }
     const { text, tokens, cursor } = ctx
-    const line = Line.newInstance(ctx)
+    const line = RustLine.newInstance(ctx)
     const { cursorIdx } = line
     const touching = tokens[cursorIdx - 1]
     const isInName =
         touching?.end > cursor && /^\p{XID_Continue}+$/u.test(line.textOf(cursorIdx - 1))
     if (
         (isInText(ctx) && !isInName) ||
-        ctx.scopesAt(cursor).some(e => EXCLUDED_SCOPES.includes(e.kind))
+        ctx.scopesAt(cursor).some(e => MACRO_SCOPES.includes(e.kind))
     ) {
         return undefined
     }
@@ -327,15 +316,15 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
     /** Returns true if `;` belongs in these brackets, as in `[u8; 2]`. */
     function needsLength(openIdx: number): boolean {
         const closeIdx = closeOf(tokens, openIdx)
-        const isIndex = OPERAND_KINDS.has(line.kindAt(openIdx - 1) ?? 'UNKNOWN')
+        const isIndex = rustGrammar.operandKinds.has(line.kindAt(openIdx - 1) ?? 'UNKNOWN')
         return (
             !isIndex &&
             line.kindAt(openIdx - 1) !== 'HASH' &&
             openIdx + 1 < closeIdx &&
             !isUnfinished(closeIdx - 1) &&
-            !topLevel(tokens, openIdx + 1, closeIdx).some(e =>
-                ['COMMA', 'SEMICOLON'].includes(line.kindAt(e)!),
-            )
+            !line
+                .topLevel(openIdx + 1, closeIdx)
+                .some(e => ['COMMA', 'SEMICOLON'].includes(line.kindAt(e)!))
         )
     }
 
@@ -448,20 +437,25 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
             isUnfinished(lastIdx) ||
             HEADER_KINDS.has(kind) ||
             kind === 'HASH' ||
-            topLevel(tokens, startIdx, lastIdx + 1).some(
-                e => isUnclosedAngle(e) || (EXPR_HEADER_KINDS.has(line.kindAt(e)!) && !hasBlock(e)),
-            )
+            line
+                .topLevel(startIdx, lastIdx + 1)
+                .some(
+                    e =>
+                        isUnclosedAngle(e) ||
+                        (EXPR_HEADER_KINDS.has(line.kindAt(e)!) && !hasBlock(e)),
+                )
         )
 
         function hasBlock(headerIdx: number): boolean {
-            return topLevel(tokens, headerIdx, lastIdx + 1).some(
-                e => line.kindAt(e) === 'OPEN_CURLY',
-            )
+            return line.topLevel(headerIdx, lastIdx + 1).some(e => line.kindAt(e) === 'OPEN_CURLY')
         }
 
         function isUnclosedAngle(idx: number): boolean {
-            const endIdx = anglesEnd(tokens, idx, lastIdx + 1)
-            return isOpenAngle(tokens, idx) && angleDepth(tokens[endIdx - 1]) >= 0
+            const endIdx = rustGrammar.anglesEnd(tokens, idx, lastIdx + 1)
+            return (
+                rustGrammar.isOpenAngle(tokens, idx) &&
+                rustGrammar.angleDepth(tokens[endIdx - 1]) >= 0
+            )
         }
     }
 
@@ -486,9 +480,7 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
             return
         }
         const lastIdx = closeIdx - 1
-        const commas = topLevel(tokens, openIdx + 1, closeIdx).filter(
-            e => line.kindAt(e) === 'COMMA',
-        )
+        const commas = line.topLevel(openIdx + 1, closeIdx).filter(e => line.kindAt(e) === 'COMMA')
         const itemStartIdx = (commas.at(-1) ?? openIdx) + 1
         const isArmBlock =
             line.blockScope(openIdx) === 'match' && line.kindAt(lastIdx) === 'CLOSE_CURLY'
@@ -535,7 +527,7 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
 
     /** Returns true if this is an expression that does nothing as a statement. */
     function isValue({ startIdx, lastIdx, kind, isBlock }: Statement): boolean {
-        const outer = topLevel(tokens, startIdx, lastIdx + 1)
+        const outer = line.topLevel(startIdx, lastIdx + 1)
         const lastKind = line.kindAt(lastIdx)!
         if (
             isBlock ||
@@ -576,7 +568,7 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
             return true
         }
         if (parent.anchorIdx === openIdx && found.kind === 'FN') {
-            const kinds = topLevel(tokens, found.startIdx, openIdx).map(e => line.kindAt(e))
+            const kinds = line.topLevel(found.startIdx, openIdx).map(e => line.kindAt(e))
             const whereIdx = kinds.indexOf('WHERE')
             return kinds.slice(0, whereIdx === -1 ? undefined : whereIdx).includes('THIN_ARROW')
         }
