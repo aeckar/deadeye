@@ -453,7 +453,7 @@ function breakLongLine(line: RustLine): KeyEdit | undefined {
         if (isLong || callCount === 0) {
             const prefix = tokens[dots.at(-1) ?? startIdx].begin - exprBegin
             if (callCount < 2 || prefix <= line.short) {
-                if (isContinued && callCount === 0) {
+                if (isContinued && lastGroup && callCount === 0) {
                     joinChain()
                 }
                 return lastGroup && breakGroup(lastGroup) ? edits.finish() : undefined

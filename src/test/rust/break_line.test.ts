@@ -547,6 +547,11 @@ suite('Rust Line Breaks', () => {
         }
     })
 
+    test('calls with a name that is too long are left as is', () => {
+        const src = 'a\n    .b()\n    .' + 'c'.repeat(LIMIT)
+        assert.strictEqual(type(src + '|', '('), src + '(|)')
+    })
+
     test('the line separator of the file is used', () => {
         assert.strictEqual(
             type('fn f() {\r\n    foo(\r\n        a|\r\n    );\r\n}', ',b)', '\r\n'),
