@@ -26,14 +26,14 @@ const notConstType = noneAfter('ASTERISK', 'OPEN_ANGLE', 'COMMA')
  * Tells type parameters apart from type arguments, such as in `struct A(Vec<T>)`.
  */
 function afterNameOf(...pool: readonly UnknownTokenKind[]): ScopePredicate {
-    return (tokens, pos) => pool.some(e => e === tokens[pos - 2]?.kind)
+    return (tokens, markerIdx) => pool.some(e => e === tokens[markerIdx - 2]?.kind)
 }
 
 /** Satisfied where the type parameters of an item other than `fn` may begin. */
 function afterImplOrName(...args: Parameters<ScopePredicate>): boolean {
-    const [tokens, pos] = args
+    const [tokens, markerIdx] = args
     return (
-        tokens[pos - 1]?.kind === 'IMPL' ||
+        tokens[markerIdx - 1]?.kind === 'IMPL' ||
         afterNameOf('STRUCT', 'UNION', 'ENUM', 'TRAIT', 'TYPE')(...args)
     )
 }
@@ -43,8 +43,8 @@ function afterImplOrName(...args: Parameters<ScopePredicate>): boolean {
  *
  * Its contents are opaque, so an unfinished one would hide the code after it.
  */
-function atAttribute(tokens: readonly Token[], pos: number): boolean {
-    let idx = pos + (tokens[pos + 1]?.kind === 'BANG' ? 2 : 1)
+function atAttribute(tokens: readonly Token[], markerIdx: number): boolean {
+    let idx = markerIdx + (tokens[markerIdx + 1]?.kind === 'BANG' ? 2 : 1)
     if (tokens[idx]?.kind !== 'OPEN_BRAC') {
         return false
     }

@@ -7,11 +7,31 @@ import { DocumentContext } from '@/utils/vscode'
 import { commands, ExtensionContext, TextDocument, TextEditor, window } from 'vscode'
 
 /** @see {@link TextDeletionService.applyCaretDelete} */
-type CaretDelete = {
-    readonly document: TextDocument
-    readonly version: number
-    readonly cursor: number
-    readonly direction: Direction
+class CaretDelete {
+    private readonly version: number
+
+    private constructor(
+        private readonly document: TextDocument,
+        private readonly cursor: number,
+        private readonly direction: Direction,
+    ) {
+        this.version = document.version
+    }
+
+    /** Must be called directly after the deletion, when the cursor has already moved. */
+    static newInstance(document: TextDocument, cursor: number, direction: Direction): CaretDelete {
+        return new this(document, cursor, direction)
+    }
+
+    /** Returns true if deleting another character would continue this deletion. */
+    isContinuedBy(document: TextDocument, cursor: number, direction: Direction): boolean {
+        return (
+            this.document === document &&
+            this.version === document.version && // no other edits
+            this.cursor === cursor &&
+            this.direction === direction
+        )
+    }
 }
 
 /**
@@ -74,8 +94,8 @@ class TextDeletionService {
         }
         const { tokens, context } = docInfo
         const selectionBegin = document.offsetAt(selection.start)
-        const begin = Token.findNearest(tokens, selectionBegin, 'right')
-        if (begin === -1) {
+        const startIdx = Token.findNearest(tokens, selectionBegin, 'right')
+        if (startIdx === -1) {
             await editor.edit(editBuilder => {
                 editBuilder.delete(selection)
             })
@@ -85,7 +105,7 @@ class TextDeletionService {
         let minBegin = selectionBegin
         let maxEnd = selectionEnd
         let foundOverlap = false
-        for (let idx = begin; idx < tokens.length; ++idx) {
+        for (let idx = startIdx; idx < tokens.length; ++idx) {
             const tok = tokens[idx]
             const overlaps = tok.begin < selectionEnd && tok.end > selectionBegin
             if (overlaps) {
@@ -218,16 +238,11 @@ class TextDeletionService {
         const { document, selection } = editor
         const cursor = document.offsetAt(selection.active)
         const begin = direction === 'left' ? cursor - 1 : cursor
-        const last = this.lastCaretDelete
         const isConsecutive =
-            last?.document === document &&
-            last.version === document.version && // no other edits
-            last.cursor === cursor &&
-            last.direction === direction
+            this.lastCaretDelete?.isContinuedBy(document, cursor, direction) ?? false
         const undoStops = { undoStopBefore: !isConsecutive, undoStopAfter: false }
         if (await rel.delete(begin, begin + 1, editor, undoStops)) {
-            const { version } = document
-            this.lastCaretDelete = { document, version, cursor: begin, direction }
+            this.lastCaretDelete = CaretDelete.newInstance(document, begin, direction)
         }
     }
 }

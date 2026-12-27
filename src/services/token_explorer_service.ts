@@ -20,23 +20,23 @@ import {
  */
 class TokenTreeItem extends TreeItem {
     private constructor(
-        readonly token: Token,
+        readonly tok: Token,
         docInfo: DocumentInfo<string>,
         idx: number,
     ) {
-        const slice = docInfo.text.slice(token.begin, token.end)
+        const slice = docInfo.text.slice(tok.begin, tok.end)
         super(slice, TreeItemCollapsibleState.None)
-        this.description = `${idx}. ${token.kind}`
-        this.tooltip = token.toString() // complete information
+        this.description = `${idx}. ${tok.kind}`
+        this.tooltip = tok.toString() // complete information
         this.command = {
             command: 'deadeye.tokenExplorer.jumpTo',
             title: 'Jump to token',
-            arguments: [token],
+            arguments: [tok],
         }
     }
 
-    static newInstance(token: Token, docInfo: DocumentInfo<string>, idx: number): TokenTreeItem {
-        return new this(token, docInfo, idx)
+    static newInstance(tok: Token, docInfo: DocumentInfo<string>, idx: number): TokenTreeItem {
+        return new this(tok, docInfo, idx)
     }
 }
 
@@ -85,22 +85,22 @@ class TokenTreeDataProvider implements ExplorerDataProvider<TokenTreeItem> {
     /** Tokens are non-overlapping and sorted by `begin`, so binary search is safe. */
     // override
     itemAt(offset: number): TokenTreeItem | undefined {
-        let lo = 0
-        let hi = this.items.length - 1
-        while (lo <= hi) {
-            const mid = (lo + hi) >> 1
-            const tok = this.items[mid].token
+        let lowIdx = 0
+        let highIdx = this.items.length - 1
+        while (lowIdx <= highIdx) {
+            const midIdx = (lowIdx + highIdx) >> 1
+            const tok = this.items[midIdx].tok
             if (offset < tok.begin) {
-                hi = mid - 1
+                highIdx = midIdx - 1
                 continue
             }
             if (offset >= tok.end) {
-                lo = mid + 1
+                lowIdx = midIdx + 1
                 continue
             }
-            return this.items[mid]
+            return this.items[midIdx]
         }
-        return hi >= 0 ? this.items[hi] : undefined // fallback to closest to the left
+        return highIdx >= 0 ? this.items[highIdx] : undefined // fallback to closest to the left
     }
 }
 

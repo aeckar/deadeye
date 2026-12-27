@@ -173,7 +173,7 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
         `,
         minLookbehind: 'a b '.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             const found = matchName(ctx)
             if (!found) {
                 return undefined
@@ -222,7 +222,7 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
         `,
         minLookbehind: 'mod a '.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             const left = ctx.left().rest()
             const found = /\S $/.test(left) ? matchItemName(left) : undefined
             if (!found || ctx.right().rest().trim() !== '' || ctx.inScope('macroRules')) {
@@ -269,7 +269,7 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
         `,
         minLookbehind: 'f'.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             return /^fn\b/.test(ctx.right().rest()) ? undefined : completeHeader(ctx)
         },
     },
@@ -301,7 +301,7 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
         `,
         minLookbehind: 'p'.length,
         trigger: '',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             return /^fn\b/.test(ctx.right().rest()) ? completeHeader(ctx) : undefined
         },
     },
@@ -323,7 +323,7 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
         `,
         minLookbehind: 'if  '.length,
         trigger: '',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             if (!/(?:^|[^\p{XID_Continue}])if {2}$/u.test(ctx.left().rest())) {
                 return undefined
             }
@@ -368,20 +368,20 @@ Insert \`if\` block, then move to conditional.
         `,
         minLookbehind: 'l'.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             if (!ctx.isNearestScope(['fn', 'declMacro']) && ctx.nearestScope) {
                 return undefined
             }
             const tape = ctx.left()
             const indent = tape.consumeWs()
-            if (!ctx.nearestScope && !indent) {
+            if (!ctx.nearestScope && indent === '') {
                 // if indented, is likely in a function that is not closed yet, which has no scope
                 return undefined
             }
-            if (!tape.consumeAt('l')) {
+            if (tape.consumeAt('l') === '') {
                 return undefined
             }
-            const mut = tape.consumeAt('m') ? ' mut' : ''
+            const mut = tape.consumeAt('m') !== '' ? ' mut' : ''
             if (!tape.isExhausted()) {
                 // ensure first in line
                 return undefined
@@ -389,7 +389,7 @@ Insert \`if\` block, then move to conditional.
             const expansion = 'let' + mut
             return Completion.newInstance({
                 preview: md`Insert \`${expansion}\`.`,
-                target: rangeBefore(ctx.cursor, mut ? 'lm'.length : 'l'.length),
+                target: rangeBefore(ctx.cursor, mut !== '' ? 'lm'.length : 'l'.length),
                 snippet: expansion + ' ',
             })
         },
@@ -424,22 +424,21 @@ Insert \`if\` block, then move to conditional.
         `,
         minLookbehind: 'else'.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             const form = ctx.left().rest().trim()
             const scope = ctx.nearestScope
             if ((form !== 'else' && form !== 'elif') || !scope) {
                 return undefined
             }
             const { document, text, tokens, context } = ctx.docInfo
-            const isElseIf =
-                scope.kind === 'else' && tokens[scope.markerTokenPos + 1]?.kind === 'IF'
+            const isElseIf = scope.kind === 'else' && tokens[scope.markerIdx + 1]?.kind === 'IF'
             if ((scope.kind !== 'conditional' && !isElseIf) || text[scope.end] !== '}') {
                 return undefined
             }
             const end = document.offsetAt(ctx.cursor.translate(0, -1)) // excludes key-in
             const rest = text.slice(end, scope.end)
             const outer = rest.slice(rest.lastIndexOf('\n') + 1)
-            if (rest.trim() || !rest.includes('\n')) {
+            if (rest.trim() !== '' || !rest.includes('\n')) {
                 return undefined
             }
             if (form === 'else') {
@@ -488,7 +487,7 @@ Insert \`if\` block, then move to conditional.
         `,
         minLookbehind: 1,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             if (ctx.nearestScope) {
                 return undefined
             }
@@ -507,16 +506,16 @@ Insert \`if\` block, then move to conditional.
             if (!type) {
                 return undefined
             }
-            let pub = tape.consumeAt('p') ? 'pub ' : ''
+            let pub = tape.consumeAt('p') !== '' ? 'pub ' : ''
             if (!tape.isExhausted()) {
                 // ensure first in line
                 return undefined
             }
             const [form, kword] = type
-            if (pub && form === 'i') {
+            if (pub !== '' && form === 'i') {
                 return undefined
             }
-            if (pub && form === 'm') {
+            if (pub !== '' && form === 'm') {
                 // since we are at the margin, no need to prepend indent
                 pub = '#[macro_export]\n'
             }
@@ -550,9 +549,9 @@ Insert \`if\` block, then move to conditional.
         `,
         minLookbehind: '.s'.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             const tape = ctx.left().reversed()
-            if (!tape.consumeAt('s')) {
+            if (tape.consumeAt('s') === '') {
                 return undefined
             }
             const flags = tape.consumeFlags(ctx.cursor, {
@@ -560,18 +559,18 @@ Insert \`if\` block, then move to conditional.
                 '-ad': "'{} ",
                 m: 'mut ',
             })
-            if (!flags || !tape.consumeAt('.')) {
+            if (!flags || tape.consumeAt('.') === '') {
                 return undefined
             }
             const { text, tokens, context } = ctx.docInfo
-            const targetPos = ctx.tokenBefore(tape)
-            const target = extractRustTargetReversed(text, tokens, targetPos)
+            const targetIdx = ctx.tokenBefore(tape)
+            const target = extractRustTargetReversed(text, tokens, targetIdx)
             if (target.length === 0) {
                 return undefined
             }
-            const targetBegin = context.pos(tokens[targetPos].end - target.length)
+            const targetBegin = context.pos(tokens[targetIdx].end - target.length)
             let pre = [...flags.values()].map(e => e.expansion).join('')
-            if (pre && pre[0] !== '&') {
+            if (pre !== '' && pre[0] !== '&') {
                 // missing `r` flag, but reference modifier given; assume reference
                 pre = '&' + pre
             }
@@ -599,13 +598,13 @@ Wrap as slice type.
         `,
         minLookbehind: 'x'.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             if (ctx.nearestScope) {
                 return undefined
             }
             // not indented, since there is also no scope in a function that is not closed yet
             const tape = ctx.left()
-            if (!tape.consumeAt('x') || !tape.isExhausted()) {
+            if (tape.consumeAt('x') === '' || !tape.isExhausted()) {
                 return undefined
             }
             return Completion.newInstance({
@@ -629,9 +628,12 @@ Insert \`extern "\${1:C}" \`.
         `,
         minLookbehind: 'at'.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             const tape = ctx.left().reversed()
-            if (!tape.consumeAt('mrp') || (!tape.isExhausted() && !Tape.isWs(tape.cur() ?? '.'))) {
+            if (
+                tape.consumeAt('mrp') === '' ||
+                (!tape.isExhausted() && !Tape.isWs(tape.cur() ?? '.'))
+            ) {
                 return undefined
             }
             return Completion.newInstance({
@@ -667,13 +669,13 @@ Insert \`#[$0]\`.
         `,
         minLookbehind: 'mustuse'.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             if (!ctx.isNearestScope('impl') && ctx.nearestScope) {
                 return undefined
             }
             const tape = ctx.left()
             tape.consumeWs()
-            if (!tape.consumeEither('mu', 'mustuse') || !tape.isExhausted()) {
+            if (tape.consumeEither('mu', 'mustuse') === '' || !tape.isExhausted()) {
                 return undefined
             }
             return Completion.newInstance({
@@ -709,13 +711,13 @@ Insert \`#[must_use]\`.
         `,
         minLookbehind: 'il'.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             if (!ctx.isNearestScope('impl') && ctx.nearestScope) {
                 return undefined
             }
             const tape = ctx.left()
             tape.consumeWs()
-            if (!tape.consumeEither('il', 'inline') || !tape.isExhausted()) {
+            if (tape.consumeEither('il', 'inline') === '' || !tape.isExhausted()) {
                 return undefined
             }
             return Completion.newInstance({
@@ -740,13 +742,13 @@ Insert \`#[inline]\`
         `,
         minLookbehind: 'p'.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             if (!ctx.isNearestScope(['fn', 'declMacro'])) {
                 return undefined
             }
             const tape = ctx.left()
             tape.consumeWs()
-            if (!tape.consumeAt('p') || !tape.isExhausted()) {
+            if (tape.consumeAt('p') === '' || !tape.isExhausted()) {
                 return undefined
             }
             return Completion.newInstance({
@@ -780,12 +782,12 @@ Inserts \`println!("$0")\`.
         `,
         minLookbehind: 'p'.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             if (!ctx.isNearestScope('fnParams')) {
                 return undefined
             }
             const tape = ctx.left().reversed()
-            if (!tape.consumeAt('p')) {
+            if (tape.consumeAt('p') === '') {
                 return undefined
             }
             const flags = tape.consumeFlags(ctx.cursor, {
@@ -828,8 +830,8 @@ Inserts \`println!("$0")\`.
         `,
         minLookbehind: 'derive'.length,
         trigger: ' ',
-        resolver(ctx) {
-            if (ctx.left().rest().trim() !== 'derive' || ctx.right().rest().trim()) {
+        resolver(ctx): Completion | undefined {
+            if (ctx.left().rest().trim() !== 'derive' || ctx.right().rest().trim() !== '') {
                 return undefined
             }
             return Completion.newInstance({
@@ -862,7 +864,7 @@ Insert \`#[derive()]\`.
         `,
         minLookbehind: 'vecof'.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             const scopes = [
                 'typeAnno',
                 'returnType',
@@ -902,7 +904,7 @@ Insert \`#[derive()]\`.
         `,
         minLookbehind: 'sof'.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             const { nearestScope } = ctx
             if (!nearestScope || /^type|Type|Params$|^struct$|^enum/.test(nearestScope.kind)) {
                 return undefined
@@ -937,9 +939,9 @@ Insert \`#[derive()]\`.
         `,
         minLookbehind: 'x a '.length,
         trigger: ' ',
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             const tape = ctx.left().reversed()
-            if (!tape.consumeAt(' ') || Tape.isWs(tape.cur() ?? ' ')) {
+            if (tape.consumeAt(' ') === '' || Tape.isWs(tape.cur() ?? ' ')) {
                 return undefined
             }
             const { document, text, tokens, context } = ctx.docInfo
@@ -950,7 +952,7 @@ Insert \`#[derive()]\`.
             }
             const [rest] = text.slice(end, ctx.nearestScope?.end).split(/\r?\n/, 1)
             const range = extractableRange(ctx, shorthand.begin)
-            if (!range || rest.trim()) {
+            if (!range || rest.trim() !== '') {
                 return undefined
             }
             const line = ctx.left().rest()

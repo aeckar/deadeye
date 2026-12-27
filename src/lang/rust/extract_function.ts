@@ -57,7 +57,7 @@ export function functionNameBefore(
     end: number,
 ): { begin: number; name: string } | undefined {
     const lineBegin = docText.lastIndexOf('\n', end - 1) + 1
-    let prev: Token | undefined // ignores comments
+    let prev: Token | null = null // ignores comments
     for (const [idx, tok] of tokens.entries()) {
         if (tok.begin >= end) {
             break
@@ -97,11 +97,11 @@ export function extractableRange(
     }
     const { text, tokens, context } = ctx.docInfo
     const contents = text.slice(scope.begin, end)
-    if (!contents.trim()) {
+    if (contents.trim() === '') {
         return undefined
     }
     let depth = 0
-    for (let idx = scope.markerTokenPos; idx < tokens.length && tokens[idx].begin < end; ++idx) {
+    for (let idx = scope.markerIdx; idx < tokens.length && tokens[idx].begin < end; ++idx) {
         const tok = tokens[idx]
         if (tok.begin < scope.begin) {
             continue

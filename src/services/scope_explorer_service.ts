@@ -1,5 +1,5 @@
 import DocumentInfo from '@/document_info'
-import { Scope } from '@/scope'
+import Scope from '@/scope'
 import DocumentInfoService from '@/services/document_info_service'
 import { ExplorerDataProvider, registerExplorer } from '@/utils/explorer'
 import {
@@ -26,7 +26,7 @@ class ScopeTreeItem extends TreeItem {
         readonly parent: ScopeTreeItem | undefined,
         docInfo: DocumentInfo<string>,
     ) {
-        const marker = docInfo.tokens[scope.markerTokenPos]
+        const marker = docInfo.tokens[scope.markerIdx]
         const markerSlice = docInfo.text.slice(marker.begin, marker.end)
         super(markerSlice, TreeItemCollapsibleState.None)
         this.description = scope.kind
@@ -114,7 +114,9 @@ class ScopeTreeDataProvider implements ExplorerDataProvider<ScopeTreeItem> {
 
     /** Transforms a flat, properly-nested interval list into a tree via a stack sweep. */
     private static buildItemTree<K extends string>(scopes: Scope<K>[]): ScopeTreeItem[] {
-        const sorted = [...scopes].sort((a, b) => a.begin - b.begin || b.end - a.end)
+        const sorted = [...scopes].sort((a, b) =>
+            a.begin === b.begin ? b.end - a.end : a.begin - b.begin,
+        )
         const roots: ScopeTreeItem[] = []
         const stack: ScopeTreeItem[] = []
         const document = window.activeTextEditor?.document
@@ -126,7 +128,7 @@ class ScopeTreeDataProvider implements ExplorerDataProvider<ScopeTreeItem> {
             return []
         }
         for (const scope of sorted) {
-            while (stack.length && stack[stack.length - 1].scope.end <= scope.begin) {
+            while (stack.length !== 0 && stack[stack.length - 1].scope.end <= scope.begin) {
                 stack.pop()
             }
             const parentNode = stack[stack.length - 1]
@@ -139,15 +141,16 @@ class ScopeTreeDataProvider implements ExplorerDataProvider<ScopeTreeItem> {
             stack.push(node)
         }
 
-        const fixCollapsibleState = (node: ScopeTreeItem) => {
-            node.collapsibleState = node.children.length
-                ? TreeItemCollapsibleState.Collapsed
-                : TreeItemCollapsibleState.None
+        roots.forEach(fixCollapsibleState)
+        return roots
+
+        function fixCollapsibleState(node: ScopeTreeItem) {
+            node.collapsibleState =
+                node.children.length === 0
+                    ? TreeItemCollapsibleState.None
+                    : TreeItemCollapsibleState.Collapsed
             node.children.forEach(fixCollapsibleState)
         }
-        roots.forEach(fixCollapsibleState)
-
-        return roots
     }
 }
 

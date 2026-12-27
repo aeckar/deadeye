@@ -55,7 +55,7 @@ export function substitute<ScopeKind extends string>(
         `,
         trigger: '',
         minLookbehind: length,
-        resolver(ctx) {
+        resolver(ctx): Completion | undefined {
             const tape = ctx.left().reversed()
             if (!tape.isAt(reverse(target))) {
                 return undefined
@@ -135,9 +135,29 @@ export class CompletionFamily<ScopeKind extends string> {
         readonly resolver: CompletionResolver<ScopeKind>,
     ) {}
 
-    static newInstance<ScopeKind extends string>(cfg: CompletionFamilyConfig<ScopeKind>) {
+    static newInstance<ScopeKind extends string>(
+        cfg: CompletionFamilyConfig<ScopeKind>,
+    ): CompletionFamily<ScopeKind> {
         return new this(cfg.docs, cfg.minLookbehind, cfg.trigger, cfg.resolver)
     }
+}
+
+/**
+ * Configuration parameter for {@link CompletionAction}.
+ * @see {@link CompletionAction.newInstance}
+ */
+export type CompletionActionConfig = {
+    /** @see {@link CompletionAction.kind} */
+    readonly kind: string
+
+    /** @see {@link CompletionAction.range} */
+    readonly range: Range
+
+    /** @see {@link CompletionAction.resolver} */
+    readonly resolver: (action: CodeAction) => Command | undefined
+
+    /** @see {@link CompletionAction.name} */
+    readonly name?: string
 }
 
 /**
@@ -145,18 +165,24 @@ export class CompletionFamily<ScopeKind extends string> {
  *
  * Only describes the edit, since completion resolvers should not run commands themselves.
  */
-export type CompletionAction = {
-    /** The kind of code action to request, such as `refactor.extract`. */
-    readonly kind: string
+export class CompletionAction {
+    private constructor(
+        /** The kind of code action to request, such as `refactor.extract`. */
+        readonly kind: string,
 
-    /** The code to be edited, which must be located before {@link Completion.target}. */
-    readonly range: Range
+        /** The code to be edited, which must be located before {@link Completion.target}. */
+        readonly range: Range,
 
-    /** Returns the command that applies the code action, or `undefined` if it is not the right one. */
-    readonly resolver: (action: CodeAction) => Command | undefined
+        /** Returns the command that applies the code action, or `undefined` if it is not the right one. */
+        readonly resolver: (action: CodeAction) => Command | undefined,
 
-    /** If defined, is given to the symbol at the cursor after the code action is applied. */
-    readonly name?: string
+        /** If not `null`, is given to the symbol at the cursor after the code action is applied. */
+        readonly name: string | null,
+    ) {}
+
+    static newInstance(cfg: CompletionActionConfig): CompletionAction {
+        return new this(cfg.kind, cfg.range, cfg.resolver, cfg.name ?? null)
+    }
 }
 
 /**
@@ -174,7 +200,7 @@ export type CompletionConfig = {
     readonly snippet: string
 
     /** @see {@link Completion.action} */
-    readonly action?: CompletionAction
+    readonly action?: CompletionActionConfig
 
     /** @see {@link Completion.errors} */
     readonly errors?: readonly Range[]
@@ -220,7 +246,7 @@ export class Completion {
          * all parts of the shorthand that are not highlighted as errors, as
          * enforced by the completion resolver.
          */
-        readonly errors?: readonly Range[],
+        readonly errors: readonly Range[] | null,
 
         /**
          * The ranges in the source file within `target`
@@ -230,27 +256,27 @@ export class Completion {
          * all parts of the shorthand that are not highlighted as errors, as
          * enforced by the completion resolver.
          */
-        readonly warnings?: readonly Range[],
+        readonly warnings: readonly Range[] | null,
 
         /**
-         * If defined, is the position of the snippet to be inserted. Otherwise,
+         * If not `null`, is the position of the snippet to be inserted. Otherwise,
          * the snippet is inserted at the position of the cursor after the target is deleted.
          */
-        readonly insertAt?: Position,
+        readonly insertAt: Position | null,
 
         /** The final position of the cursor after the snippet has been inserted. */
-        readonly endCursorPos?: Position,
+        readonly endCursorPos: Position | null,
 
         /**
-         * If defined, is applied after the snippet has been inserted.
+         * If not `null`, is applied after the snippet has been inserted.
          *
          * If it is unavailable, the shorthand is restored.
          */
-        readonly action?: CompletionAction,
+        readonly action: CompletionAction | null,
     ) {}
 
-    static newInstance(cfg: CompletionConfig) {
-        let errors: readonly Range[] | undefined
+    static newInstance(cfg: CompletionConfig): Completion {
+        let errors: readonly Range[] | null = null
         if (cfg.errors) {
             const invalid = cfg.errors.filter(e => !cfg.target.contains(e))
             if (invalid.length > 0) {
@@ -271,10 +297,10 @@ export class Completion {
             cfg.target,
             cfg.snippet,
             errors,
-            undefined, //todo warnings
-            cfg.insertAt,
-            cfg.endCursorPos,
-            cfg.action,
+            null, //todo warnings
+            cfg.insertAt ?? null,
+            cfg.endCursorPos ?? null,
+            cfg.action ? CompletionAction.newInstance(cfg.action) : null,
         )
     }
 }

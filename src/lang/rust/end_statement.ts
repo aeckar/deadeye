@@ -123,7 +123,7 @@ const CONTINUED_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
 ])
 
 /** Tokens at the beginning of a line that `{` may follow in its own line. */
-const BLOCK_START: ReadonlySet<UnknownTokenKind> = new Set([
+const BLOCK_BEGIN: ReadonlySet<UnknownTokenKind> = new Set([
     'DOT',
     'AND_AND',
     'OR_OR',
@@ -424,7 +424,7 @@ export function endRustStatement(ctx: KeyContext): KeyEdit | undefined {
             return !/\s/.test(text[end])
         }
         if (kind === 'OPEN_CURLY') {
-            return !BLOCK_START.has(line.kindAt(line.firstInLine(prevIdx))!)
+            return !BLOCK_BEGIN.has(line.kindAt(line.firstInLine(prevIdx))!)
         }
         return !CONTINUED_KINDS.has(kind)
     }

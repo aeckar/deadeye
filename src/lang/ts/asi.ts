@@ -1,4 +1,3 @@
-import { AsiResolver } from '@/document_info'
 import tsLanguage from '@/lang/ts/syntax'
 import { Token, TokenKind } from '@/schema/syntax'
 
@@ -105,12 +104,13 @@ const OBJECT_PRECEDING_KINDS = new Set([
 ])
 
 function braceRole(prevKind: string | undefined): BraceRole {
-    if (prevKind === undefined) return 'block' // start of file/statement list
-    if (OBJECT_PRECEDING_KINDS.has(prevKind)) return 'object'
-    return 'block'
+    if (prevKind === undefined) {
+        return 'block' // start of file/statement list
+    }
+    return OBJECT_PRECEDING_KINDS.has(prevKind) ? 'object' : 'block'
 }
 
-const tsAsi: AsiResolver = tokens => {
+function tsAsi(tokens: readonly Token[]): Token[] {
     const out: Token[] = []
     const braces: BraceRole[] = []
     for (let idx = 0; idx < tokens.length; ++idx) {
@@ -120,10 +120,10 @@ const tsAsi: AsiResolver = tokens => {
             continue
         }
         if (tok.kind === 'OPEN_CURLY') {
-            let prev: Token | undefined
-            for (let j = out.length - 1; j >= 0; j--) {
-                if (out[j].kind !== 'NEWLINE') {
-                    prev = out[j]
+            let prev: Token | null = null
+            for (let prevIdx = out.length - 1; prevIdx >= 0; --prevIdx) {
+                if (out[prevIdx].kind !== 'NEWLINE') {
+                    prev = out[prevIdx]
                     break
                 }
             }

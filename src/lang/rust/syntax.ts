@@ -16,7 +16,7 @@ export const { openClosureParams, closeClosureParams } = (() => {
 
     // Heuristic: tokens after which `|` starts a new expression
     // (and therefore opens params) rather than continuing one as bitwise-or.
-    const EXPR_START: readonly string[] = [
+    const EXPR_BEGIN: readonly string[] = [
         'FAT_ARROW',
         'AND_AND',
         'OR_OR',
@@ -57,7 +57,7 @@ export const { openClosureParams, closeClosureParams } = (() => {
         while (idx >= 0 && (TRIVIA as readonly string[]).includes(tokens[idx].kind)) {
             idx -= 1
         }
-        return idx < 0 || EXPR_START.includes(tokens[idx].kind)
+        return idx < 0 || EXPR_BEGIN.includes(tokens[idx].kind)
     }
 
     function isInParams(tokens: readonly Token[]): boolean {
@@ -84,7 +84,7 @@ export function blockComment(tape: Tape): string {
     if (!tape.isAt('/*')) {
         return ''
     }
-    const start = tape.pos
+    const begin = tape.pos
     tape.pos += 2
     let depth = 1
     while (depth > 0 && !tape.isExhausted()) {
@@ -101,12 +101,12 @@ export function blockComment(tape: Tape): string {
 
     // Unterminated: consume to EOF rather than fail, so recovery doesn't
     // re-tokenize whatever's inside the dangling comment as code.
-    return tape.raw.slice(start, tape.pos)
+    return tape.raw.slice(begin, tape.pos)
 }
 
 export const rustLanguage = Syntax.newInstance({
     $idRule: [
-        IdRule.resolve('C_LIKE').startPool,
+        IdRule.resolve('C_LIKE').beginPool,
         IdRule.resolve('C_LIKE').partPool + '#', // `#` for raw identifiers
         true, // names may contain non-ASCII letters
     ],

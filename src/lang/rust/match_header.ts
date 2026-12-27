@@ -25,7 +25,7 @@ export function matchHeader(left: string, right: string): string | undefined {
         return undefined
     }
     const [, written, flags, form] = found
-    if (form ? right.trim() : !flags || !/^fn\b/.test(right)) {
+    if (form !== '' ? right.trim() !== '' : flags === '' || !/^fn\b/.test(right)) {
         return undefined
     }
     const modifiers = [...flags].map(e => FLAGS[e])
@@ -38,5 +38,8 @@ export function matchHeader(left: string, right: string): string | undefined {
         return undefined
     }
     modifiers.sort((a, b) => order.indexOf(a.slice(0, 3)) - order.indexOf(b.slice(0, 3)))
-    return [...modifiers, form && 'fn'].filter(e => e).join(' ') + ' '
+    if (form !== '') {
+        modifiers.push('fn')
+    }
+    return modifiers.join(' ') + ' '
 }

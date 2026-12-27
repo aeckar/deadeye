@@ -96,12 +96,14 @@ class TextInsertionService {
     /** The last edit made by a rule, until another key is typed. */
     private static lastEdit: LastEdit | null = null
 
-    private static targetDecoration = window.createTextEditorDecorationType({
+    private static readonly targetDecoration = window.createTextEditorDecorationType({
         borderColor: new ThemeColor('editorInfo.foreground'),
         border: '1px solid',
         borderRadius: '3px',
         color: new ThemeColor('editorInfo.foreground'),
     })
+
+    private constructor() {}
 
     static async start(ctx: ExtensionContext) {
         if (this.isActive) {
@@ -125,7 +127,7 @@ class TextInsertionService {
                 enqueueKey(() => this.handleKey(args)),
             ),
             languages.registerHoverProvider('*', {
-                provideHover(_, position) {
+                provideHover(_, position): Hover | null {
                     const strategy = TextInsertionService.strategy
                     if (!strategy?.completion.target.contains(position)) {
                         return null
@@ -297,9 +299,9 @@ class TextInsertionService {
             for (const [trigger, families] of completions) {
                 for (const family of families) {
                     ctx.resetLine()
-                    let completion: Completion | undefined
+                    let completion: Completion | null = null
                     try {
-                        completion = family.resolver(ctx)
+                        completion = family.resolver(ctx) ?? null
                     } catch (e) {
                         log.error(`Exception while resolving completion: ${e}`)
                     }
@@ -367,7 +369,7 @@ class TextInsertionService {
                     if (document.version === version) {
                         return false // took too long, or had no effect
                     }
-                    if (action.name !== undefined) {
+                    if (action.name !== null) {
                         await this.renameSymbol(editor, action.name)
                     }
                     return true

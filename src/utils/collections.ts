@@ -34,9 +34,7 @@ export function enumerate<K extends number | string | symbol, V>(
  * @see {@link enumerate}
  */
 export function entries<K extends JsKey, V>(o: Record<K, V>): [K, V][] {
-    return (Object.entries(o) as [K, V][]).map(([key, val]) => {
-        return [key, val]
-    })
+    return Object.entries(o) as [K, V][]
 }
 
 /**

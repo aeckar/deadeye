@@ -61,7 +61,7 @@ export function itemsAt<V>(tree: IntervalTree<V>, idx: number): V[] {
  * and provides a factory function for {@link IntervalTree}.
  */
 class IntervalTreeService {
-    private static CLASS?: typeof IntervalTreeClass
+    private static CLASS: typeof IntervalTreeClass | null = null
     private static isActive = false
 
     private constructor() {}

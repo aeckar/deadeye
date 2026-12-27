@@ -86,7 +86,7 @@ export function toKebabCase(chunks: string[]): string {
 
 /** Returns the same string with the first character capitalized. */
 export function capitalize(s: string): string {
-    if (!s) {
+    if (s === '') {
         return ''
     }
     return s[0].toUpperCase() + s.slice(1)

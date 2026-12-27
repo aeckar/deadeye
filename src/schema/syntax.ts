@@ -3,7 +3,7 @@
 //! For general utilities related to text manipulation, refer to `text_utils.ts`.
 import { IdRule, IdRuleResolvable } from '@/id_rule'
 import Tape from '@/tape'
-import { compareBy, rebindToMap, select } from '@/utils/collections'
+import { compareBy, entries, rebindToMap, select } from '@/utils/collections'
 import { Direction, escapeRegex, hashCode, Span } from '@/utils/strings'
 import { Member } from '@/utils/types'
 
@@ -107,13 +107,13 @@ export class Token extends Span {
      *
      * Returns the index of the token, or -1 if none is found or this is not an open bracket.
      */
-    findCloseBracket(tokens: readonly Token[], start: number = 0): number {
+    findCloseBracket(tokens: readonly Token[], startIdx: number = 0): number {
         if (!this.isOpenBracket()) {
             return -1
         }
         const closeHash = ~this.bracketHash
         let depth = 0
-        for (let idx = start; idx < tokens.length; ++idx) {
+        for (let idx = startIdx; idx < tokens.length; ++idx) {
             const tok = tokens[idx]
             if (depth === 0 && tok.bracketHash === closeHash) {
                 return idx
@@ -133,13 +133,13 @@ export class Token extends Span {
      *
      * Returns the index of the token, or -1 if none is found or this is not a close bracket.
      */
-    findOpenBracket(tokens: readonly Token[], start: number = tokens.length - 1): number {
+    findOpenBracket(tokens: readonly Token[], startIdx: number = tokens.length - 1): number {
         if (!this.isCloseBracket()) {
             return -1
         }
         const openHash = ~this.bracketHash
         let depth = 0
-        for (let idx = start; idx >= 0; --idx) {
+        for (let idx = startIdx; idx >= 0; --idx) {
             const tok = tokens[idx]
             if (depth === 0 && tok.bracketHash === openHash) {
                 return idx
@@ -153,7 +153,7 @@ export class Token extends Span {
         return -1
     }
 
-    static newInstance(begin: number, length: number, tag: Tag, kind: TokenKind) {
+    static newInstance(begin: number, length: number, tag: Tag, kind: TokenKind): Token {
         let bracketHash = this.bracketHashes.get(kind)
         if (bracketHash === undefined) {
             if (kind.startsWith('OPEN_')) {
@@ -197,58 +197,58 @@ export class Token extends Span {
         if (tokens.length === 0) {
             return -1
         }
-        let low = 0
-        let high = tokens.length - 1
+        let lowIdx = 0
+        let highIdx = tokens.length - 1
 
         // 1. Biased binary search to find exact overlap or the tightest containing bounds
-        while (low <= high) {
-            const mid = (low + high) >> 1 // fast floor division
-            const tok = tokens[mid]
+        while (lowIdx <= highIdx) {
+            const midIdx = (lowIdx + highIdx) >> 1 // fast floor division
+            const tok = tokens[midIdx]
             if (offset >= tok.begin && offset <= tok.end) {
                 if (
                     offset === tok.end &&
-                    mid < tokens.length - 1 &&
-                    tokens[mid + 1].begin === offset
+                    midIdx < tokens.length - 1 &&
+                    tokens[midIdx + 1].begin === offset
                 ) {
-                    return bias === 'left' ? mid : mid + 1
+                    return bias === 'left' ? midIdx : midIdx + 1
                 }
-                if (offset === tok.begin && mid > 0 && tokens[mid - 1].end === offset) {
-                    return bias === 'left' ? mid - 1 : mid
+                if (offset === tok.begin && midIdx > 0 && tokens[midIdx - 1].end === offset) {
+                    return bias === 'left' ? midIdx - 1 : midIdx
                 }
-                return mid // internal hit
+                return midIdx // internal hit
             }
             if (offset < tok.begin) {
-                high = mid - 1
+                highIdx = midIdx - 1
             } else {
-                low = mid + 1
+                lowIdx = midIdx + 1
             }
         }
 
         // 2. Fallback: The cursor is in a whitespace gap between two tokens.
-        // At this point, 'high' points to the token immediately before the gap,
-        // and 'low' points to the token immediately after the gap.
-        if (high < 0) {
+        // At this point, `highIdx` points to the token immediately before the gap,
+        // and `lowIdx` points to the token immediately after the gap.
+        if (highIdx < 0) {
             return 0
         }
-        if (low >= tokens.length) {
+        if (lowIdx >= tokens.length) {
             return tokens.length - 1
         }
-        return bias === 'left' ? high : low
+        return bias === 'left' ? highIdx : lowIdx
     }
 
     /** Returns the index of the first token beginning at or after the given offset. */
     static indexFrom(tokens: readonly Token[], offset: number): number {
-        let low = 0
-        let high = tokens.length
-        while (low < high) {
-            const mid = (low + high) >> 1 // fast floor division
-            if (tokens[mid].begin < offset) {
-                low = mid + 1
+        let lowIdx = 0
+        let highIdx = tokens.length
+        while (lowIdx < highIdx) {
+            const midIdx = (lowIdx + highIdx) >> 1 // fast floor division
+            if (tokens[midIdx].begin < offset) {
+                lowIdx = midIdx + 1
             } else {
-                high = mid
+                highIdx = midIdx
             }
         }
-        return low
+        return lowIdx
     }
 
     isBracket(): boolean {
@@ -321,8 +321,8 @@ export class Syntax {
     private readonly kindsForTags: Map<Tag, TokenKind>
 
     // only the entries that can match are tested, since most tokens match none of them
-    private readonly keywordsByStart: Map<string, [TokenKind, Tagged<string>][]>
-    private readonly stringsByStart: Map<string, [TokenKind, Tagged<string>][]>
+    private readonly keywordsByFirst: Map<string, [TokenKind, Tagged<string>][]>
+    private readonly stringsByFirst: Map<string, [TokenKind, Tagged<string>][]>
 
     private constructor(
         /**
@@ -348,7 +348,7 @@ export class Syntax {
          * If a pattern is assigned to the property `$ignore` determines which characters are ignored
          * before the first token and after each subsequent token (e.g., whitespace).
          */
-        readonly ignore: RegExp | undefined,
+        readonly ignore: RegExp | null,
 
         /**
          * Used to determine boundaries between keywords and other tokens.
@@ -365,7 +365,7 @@ export class Syntax {
          *
          * @see {@link split}
          */
-        private readonly splits: SplitConfig,
+        private readonly splits: ReadonlyMap<UnknownTokenKind, readonly UnknownTokenKind[]>,
     ) {
         this.tagsForKinds = new Map<TokenKind, Tag>([
             ...[...keywords].map(([kind, kword]) => [kind, kword.tag] as const),
@@ -379,8 +379,8 @@ export class Syntax {
             ...[...this.tagsForKinds].map(([kind, tag]) => [tag, kind] as const),
             [Token.UNKNOWN_TAG, Token.UNKNOWN_KIND],
         ])
-        this.keywordsByStart = groupByStart(keywords)
-        this.stringsByStart = groupByStart(strings)
+        this.keywordsByFirst = groupByFirst(keywords)
+        this.stringsByFirst = groupByFirst(strings)
     }
 
     tagForKind(kind: UnknownTokenKind): Tag | undefined {
@@ -409,8 +409,8 @@ export class Syntax {
 
     /** Returns the smaller tokens this token consists of, or `undefined` if it cannot be split. */
     split(tok: Token): Token[] | undefined {
-        const kinds = this.splits[tok.kind as UnknownTokenKind]
-        if (kinds === undefined) {
+        const kinds = this.splits.get(tok.kind)
+        if (!kinds) {
             return undefined
         }
         let begin = tok.begin
@@ -451,7 +451,7 @@ export class Syntax {
      */
     static newInstance(cfg: LanguageConfig): Syntax {
         const tagger = new Tagger()
-        const kwords = [...(cfg.keywords ?? [])].map(kword => tagger.tag(kword))
+        const kwords = [...(cfg.keywords ?? [])].map(e => tagger.tag(e))
         const strings: Record<TokenKind, Tagged<string>> = {}
         const patterns: Record<TokenKind, Tagged<RegExp>> = {}
         const resolvers: Record<TokenKind, Tagged<TokenResolver>> = {}
@@ -498,13 +498,13 @@ export class Syntax {
             new Map(kwords.map(e => [e.value.toUpperCase() as TokenKind, e])),
             rebindToMap(
                 strings,
-                compareBy(prop => -prop[1].value.length), // parse longer tokens first
+                compareBy(e => -e[1].value.length), // parse longer tokens first
             ),
             rebindToMap(patterns),
             rebindToMap(resolvers),
-            cfg.$ignore,
+            cfg.$ignore ?? null,
             IdRule.resolve(cfg.$idRule ?? IdRule.resolve('STRICT')),
-            cfg.$split ?? {},
+            new Map(entries(cfg.$split ?? {})),
         )
     }
 
@@ -521,11 +521,11 @@ export class Syntax {
         const tape = typeof target === 'string' ? Tape.over(target, 0, this.idRule) : target
         this.skip(tape)
         while (!tape.isExhausted()) {
-            const start = tape.pos
-            const ch = tape.raw[start]
+            const begin = tape.pos
+            const ch = tape.raw[begin]
 
             // 1. Test Keywords
-            for (const [kind, kword] of this.keywordsByStart.get(ch) ?? []) {
+            for (const [kind, kword] of this.keywordsByFirst.get(ch) ?? []) {
                 const { tag, value } = kword
                 if (tape.isAtIdentifier(value)) {
                     // Execute check for letter on both ends,
@@ -535,13 +535,13 @@ export class Syntax {
                     break
                 }
             }
-            if (tape.pos !== start) {
+            if (tape.pos !== begin) {
                 this.skip(tape)
                 continue
             }
 
             // 2. Test Strings
-            for (const [kind, text] of this.stringsByStart.get(ch) ?? []) {
+            for (const [kind, text] of this.stringsByFirst.get(ch) ?? []) {
                 const { tag, value } = text
                 if (tape.isAt(value)) {
                     buf.push(Token.newInstance(tape.pos, value.length, tag, kind))
@@ -549,7 +549,7 @@ export class Syntax {
                     break // restart from the longest string
                 }
             }
-            if (tape.pos !== start) {
+            if (tape.pos !== begin) {
                 this.skip(tape)
                 continue
             }
@@ -565,7 +565,7 @@ export class Syntax {
                     break
                 }
             }
-            if (tape.pos !== start) {
+            if (tape.pos !== begin) {
                 this.skip(tape)
                 continue
             }
@@ -582,7 +582,7 @@ export class Syntax {
                     break
                 }
             }
-            if (tape.pos !== start) {
+            if (tape.pos !== begin) {
                 this.skip(tape)
                 continue
             }
@@ -595,11 +595,11 @@ export class Syntax {
                 // Advance past the rest of the current line (or to EOF)
                 tape.pos += 1
             }
-            if (tape.pos === start) {
+            if (tape.pos === begin) {
                 // Stuck on newline itself; skip it so we always make progress
                 tape.pos += 1
             }
-            buf.push(Token.unknown(start, tape.pos - start))
+            buf.push(Token.unknown(begin, tape.pos - begin))
             this.skip(tape)
         }
         return buf
@@ -618,17 +618,17 @@ export class Syntax {
 }
 
 /** Groups the entries by the first character of their text, preserving their order. */
-function groupByStart(
+function groupByFirst(
     pool: ReadonlyMap<TokenKind, Tagged<string>>,
 ): Map<string, [TokenKind, Tagged<string>][]> {
     const groups = new Map<string, [TokenKind, Tagged<string>][]>()
     for (const entry of pool) {
-        const start = entry[1].value[0]
-        const group = groups.get(start)
+        const first = entry[1].value[0]
+        const group = groups.get(first)
         if (group) {
             group.push(entry)
         } else {
-            groups.set(start, [entry])
+            groups.set(first, [entry])
         }
     }
     return groups

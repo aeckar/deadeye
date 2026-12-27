@@ -14,14 +14,14 @@ const USIZE_SUFFIX = new Set([
 
 /**
  * Returns the most probable type that the identifier with the given chunks
- * will be given, or returns an empty string.
+ * will be given, or `undefined` if there is none.
  */
-export function inferType(chunks: readonly string[]): string {
+export function inferType(chunks: readonly string[]): string | undefined {
     if (USIZE_SUFFIX.has(chunks.at(-1)!)) {
         return 'usize'
     }
     if (chunks.length > 1 && BOOL_PREFIX.has(chunks[0])) {
         return 'bool'
     }
-    return ''
+    return undefined
 }

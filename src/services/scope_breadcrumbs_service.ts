@@ -7,6 +7,8 @@ class ScopeBreadcrumbsService {
     private static isActive = false
     private static statusBarItem = window.createStatusBarItem(StatusBarAlignment.Left, 10000)
 
+    private constructor() {}
+
     static async start(ctx: ExtensionContext) {
         if (this.isActive) {
             return

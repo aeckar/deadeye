@@ -10,7 +10,7 @@ import { Span } from '@/utils/strings'
  * 1. Intellisense recommends a pool of possible scopes
  * 2. Scope language is enforced at compile-time
  */
-export class Scope<ScopeKind extends string> extends Span {
+class Scope<ScopeKind extends string> extends Span {
     private constructor(
         /** The type of scope, as defined in `lang/<langId>/scopes.ts`. */
         readonly kind: ScopeKind,
@@ -20,7 +20,7 @@ export class Scope<ScopeKind extends string> extends Span {
          * (`if`, `fn`, `impl`, `mod`, etc.), which is primarily useful to hot completions
          * that modify the scope signature.
          *
-         * @see {@link markerTokenPos}
+         * @see {@link markerIdx}
          */
         readonly markerPos: number,
 
@@ -29,7 +29,7 @@ export class Scope<ScopeKind extends string> extends Span {
          *
          * @see {@link markerPos}
          */
-        readonly markerTokenPos: number,
+        readonly markerIdx: number,
 
         begin: number,
         end: number,
@@ -38,17 +38,17 @@ export class Scope<ScopeKind extends string> extends Span {
     }
 
     toString(): string {
-        return `${this.kind}(#${this.markerTokenPos},${this.markerPos},${super.toString()})`
+        return `${this.kind}(#${this.markerIdx},${this.markerPos},${super.toString()})`
     }
 
     static newInstance<ScopeKind extends string>(
         kind: ScopeKind,
         markerPos: number,
-        markerTokenPos: number,
+        markerIdx: number,
         begin: number,
         end: number,
     ): Scope<ScopeKind> {
-        return new this(kind, markerPos, markerTokenPos, begin, end)
+        return new this(kind, markerPos, markerIdx, begin, end)
     }
 }
 

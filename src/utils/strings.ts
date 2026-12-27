@@ -32,7 +32,7 @@ export class Span {
         this.interval = [this.begin, this.end]
     }
 
-    get length() {
+    get length(): number {
         return this.end - this.begin
     }
 
@@ -48,8 +48,8 @@ export class Span {
 /** Returns a hash of the string using the FNV-1a 32-bit algorithm.  */
 export function hashCode(s: string): number {
     let hash = 0x811c9dc5 // FNV-1a 32-bit offset basis
-    for (let i = 0; i < s.length; i++) {
-        hash ^= s.charCodeAt(i)
+    for (let idx = 0; idx < s.length; ++idx) {
+        hash ^= s.charCodeAt(idx)
         // multiply by FNV-1a 32-bit prime (0x01000193) using bitwise shifts
         hash += (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24)
     }

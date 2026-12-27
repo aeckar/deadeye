@@ -15,7 +15,7 @@
 import rustScopes from '@/lang/rust/scopes'
 import rustLanguage from '@/lang/rust/syntax'
 import { ScopeKind, ScopeStream } from '@/schema/scopes'
-import { Scope } from '@/scope'
+import Scope from '@/scope'
 import IntervalTreeService, { IntervalTree, itemsAt } from '@/services/interval_tree_service'
 import * as assert from 'assert'
 
@@ -600,7 +600,7 @@ suite('Rust Scope Stream', () => {
             const used = stream.closeFinished()
             if (!stream.isOpaque) {
                 const matches = rustScopes.entries.filter(e =>
-                    e.predicates.every(p => p(stream.tokens, stream.pos, stream, e)),
+                    e.predicates.every(p => p(stream.tokens, stream.idx, stream, e)),
                 )
                 if (matches.length > 1) {
                     found.push(matches.map(e => e.kind).join(' and '))

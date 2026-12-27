@@ -80,12 +80,12 @@ const SOFT_KEYWORDS = [
  * demoting any keyword (strict or soft) into an identifier.
  */
 function isMemberAccess(tape: Tape): boolean {
-    const start = tape.pos
-    if (!tape.seekBack(Tape.isWs)) {
+    const begin = tape.pos
+    if (!tape.seekBack(ch => Tape.isWs(ch))) {
         return false
     }
     const res = tape.cur() === '.'
-    tape.pos = start
+    tape.pos = begin
     return res
 }
 
@@ -127,18 +127,18 @@ function newSoftKeywordMatcher(keyword: string): (tape: Tape) => string {
 
         //todo FIX THIS AI SLOP
         // Lookbehind to check context
-        let i = tape.pos - 1
-        while (i >= 0 && Tape.isWs(tape.raw[i])) {
-            i -= 1
+        let idx = tape.pos - 1
+        while (idx >= 0 && Tape.isWs(tape.raw[idx])) {
+            idx -= 1
         }
 
         // Start of source or structural boundary indicates true contextual keyword position
-        if (i < 0) {
+        if (idx < 0) {
             return tape.consumeAt(keyword)
         }
 
         for (const sym of BOUNDARY_SYMBOLS) {
-            if (tape.raw.startsWith(sym, i - sym.length + 1)) {
+            if (tape.raw.startsWith(sym, idx - sym.length + 1)) {
                 return tape.consumeAt(keyword)
             }
         }
@@ -159,7 +159,7 @@ const declareKeywords: Record<string, (tape: Tape) => string> = {}
 }
 
 export const tsLanguage = Syntax.newInstance({
-    $idRule: [IdRule.resolve('C_LIKE').startPool + '$', IdRule.resolve('C_LIKE').partPool + '$'],
+    $idRule: [IdRule.resolve('C_LIKE').beginPool + '$', IdRule.resolve('C_LIKE').partPool + '$'],
     $ignore: /[ \t]*/y,
     declare: {
         ...declareKeywords,

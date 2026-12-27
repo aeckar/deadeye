@@ -25,7 +25,7 @@ const MODIFIERS: readonly string[] = ['pub', 'mut', 'ref']
 const NOT_NAMES: readonly string[] = [...BINDINGS, ...MODIFIERS, 'fn', 'unsafe', 'async', 'extern']
 
 /** Tokens before a parameter or field, if on the same line. */
-const FIELD_START: readonly string[] = [
+const FIELD_BEGIN: readonly string[] = [
     'OPEN_PAREN',
     'OPEN_CURLY',
     'OPEN_CLOSURE_PARAMS',
@@ -76,11 +76,11 @@ export function matchName(
     const words = [...found[0].matchAll(/\S+/g)].map(e => ({ text: e[0], begin: e.index }))
     const { document, tokens } = ctx.docInfo
     const lineBegin = document.offsetAt(ctx.cursor.with({ character: 0 }))
-    const first = Token.findNearest(tokens, lineBegin + found.index, 'right')
-    if (tokens[first]?.begin !== lineBegin + found.index) {
+    const firstIdx = Token.findNearest(tokens, lineBegin + found.index, 'right')
+    if (tokens[firstIdx]?.begin !== lineBegin + found.index) {
         return undefined // inside of a comment or string
     }
-    const prev = tokens[first - 1]
+    const prev = tokens[firstIdx - 1]
     const prevKind = prev && prev.begin >= lineBegin ? prev.kind : undefined
     const bindingIdx = words.findIndex(e => BINDINGS.includes(e.text))
     const isBinding = bindingIdx !== -1
@@ -92,7 +92,7 @@ export function matchName(
         words.splice(0, bindingIdx + 1)
     } else if (
         !ctx.isNearestScope(['fnParams', 'closureParams', 'struct', 'enumEntryStruct']) ||
-        (prevKind !== undefined && !FIELD_START.includes(prevKind))
+        (prevKind !== undefined && !FIELD_BEGIN.includes(prevKind))
     ) {
         return undefined
     }
@@ -119,7 +119,7 @@ export function matchName(
     }
     return {
         name,
-        type: inferType(chunks) || 'Type',
+        type: inferType(chunks) ?? 'Type',
         length: left.length - found.index - words[0].begin,
         isBinding,
         needsType,

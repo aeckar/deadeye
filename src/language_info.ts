@@ -10,16 +10,16 @@ class LanguageInfo<ScopeKind extends string> {
         readonly completions: CompletionRegistry<ScopeKind>,
         readonly language: Syntax,
         readonly scopes: ScopeRegistry<ScopeKind>,
-        readonly asi: AsiResolver | undefined,
-        readonly keys: KeyRuleset | undefined,
+        readonly asi: AsiResolver | null,
+        readonly keys: KeyRuleset | null,
     ) {}
 
     static newInstance<ScopeKind extends string>(
         completions: CompletionRegistry<ScopeKind>,
         language: Syntax,
         scopes: ScopeRegistry<ScopeKind>,
-        asi?: AsiResolver,
-        keys?: KeyRuleset,
+        asi: AsiResolver | null = null,
+        keys: KeyRuleset | null = null,
     ): LanguageInfo<ScopeKind> {
         return new this<ScopeKind>(completions, language, scopes, asi, keys)
     }

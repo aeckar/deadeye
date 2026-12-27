@@ -5,29 +5,29 @@ import { Member } from '@/utils/types'
 export type IdRuleResolvable = IdRule | Member<typeof IdRulePreset> | [string, string, boolean?]
 
 // characters outside of the BMP are tested one half (surrogate) at a time, so any half is allowed
-const UNICODE_START = /[\p{XID_Start}\p{Surrogate}]/u
+const UNICODE_BEGIN = /[\p{XID_Start}\p{Surrogate}]/u
 const UNICODE_PART = /[\p{XID_Continue}\p{Surrogate}]/u
 
 /** Contains the possiblities for the first and subsequent characters in an identifier. */
 export class IdRule {
     private constructor(
-        readonly startPool: string,
+        readonly beginPool: string,
         readonly partPool: string,
 
         /** If true, non-ASCII letters and digits are also allowed. */
         readonly isUnicode: boolean,
     ) {}
 
-    isStart(ch: string): boolean {
-        return this.startPool.includes(ch) || (this.isUnicode && UNICODE_START.test(ch))
+    isBegin(ch: string): boolean {
+        return this.beginPool.includes(ch) || (this.isUnicode && UNICODE_BEGIN.test(ch))
     }
 
     isPart(ch: string): boolean {
         return this.partPool.includes(ch) || (this.isUnicode && UNICODE_PART.test(ch))
     }
 
-    static newInstance(startPool: string, partPool: string, isUnicode = false): IdRule {
-        return new this(startPool, partPool, isUnicode)
+    static newInstance(beginPool: string, partPool: string, isUnicode = false): IdRule {
+        return new this(beginPool, partPool, isUnicode)
     }
 
     /**

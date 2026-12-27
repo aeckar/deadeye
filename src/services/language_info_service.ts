@@ -11,7 +11,7 @@ class LanguageInfoService {
     private static isActive = false
 
     /** Must be populated in service initializer */
-    private static _languages: Map<string, LanguageInfo<string>> = new Map()
+    private static languages: Map<string, LanguageInfo<string>> = new Map()
 
     private constructor() {}
 
@@ -30,7 +30,7 @@ class LanguageInfoService {
                 rustCompletions,
                 rustLanguage,
                 rustScopes,
-                undefined,
+                null,
                 rustKeys,
             ) as LanguageInfo<string>,
         )
@@ -38,10 +38,10 @@ class LanguageInfoService {
 
     /** Declares a supported language. */
     private static set(langId: string, info: LanguageInfo<string>) {
-        if (this._languages.has(langId)) {
+        if (this.languages.has(langId)) {
             log.warn(`Support for language '${langId}' declared again`)
         }
-        this._languages.set(langId, info)
+        this.languages.set(langId, info)
     }
 
     /**
@@ -52,7 +52,7 @@ class LanguageInfoService {
      * Returns `undefined` if the language of the active document is unsupported.
      */
     static get<ScopeKind extends string>(langId: string): LanguageInfo<ScopeKind> | undefined {
-        const langInfo = this._languages.get(langId)
+        const langInfo = this.languages.get(langId)
         if (!langInfo) {
             return undefined
         }
@@ -63,7 +63,7 @@ class LanguageInfoService {
         if (typeof pattern === 'string') {
             pattern = new RegExp(escapeRegex(pattern))
         }
-        for (const [langId, langInfo] of select(this._languages, langId => pattern.test(langId))) {
+        for (const [langId, langInfo] of select(this.languages, e => pattern.test(e))) {
             yield [langId, langInfo] as const
         }
     }

@@ -60,8 +60,8 @@ export default class Tape {
      *
      * If `pos` is negative, the starting position is taken from the back of `raw`.
      */
-    static over(raw: string, pos = 0, idRule = IdRule.resolve('STRICT')) {
-        return new Tape(raw, pos, false, idRule)
+    static over(raw: string, pos = 0, idRule = IdRule.resolve('STRICT')): Tape {
+        return new this(raw, pos, false, idRule)
     }
 
     /** Returns true if the given character is space or tab. */
@@ -79,8 +79,8 @@ export default class Tape {
     // =========================================================================================
 
     /** Returns a new instance over a slice over the original string. */
-    slice(start: number, end = this.raw.length): Tape {
-        return Tape.over(this.raw.slice(start, end))
+    slice(begin: number, end = this.raw.length): Tape {
+        return Tape.over(this.raw.slice(begin, end))
     }
 
     /** Returns a new instance over the original string up to the position of the cursor. */
@@ -200,9 +200,9 @@ export default class Tape {
 
     /** Returns the position of the first character returning true, or -1. */
     poll(pred: (ch: string, pos: number) => boolean): number {
-        for (let i = this.pos; i < this.raw.length; ++i) {
-            if (pred(this.raw[i], i)) {
-                return i
+        for (let idx = this.pos; idx < this.raw.length; ++idx) {
+            if (pred(this.raw[idx], idx)) {
+                return idx
             }
         }
         return -1
@@ -210,9 +210,9 @@ export default class Tape {
 
     /** Returns the position of the last character before the current position returning true, or -1. */
     pollBack(pred: (ch: string, pos: number) => boolean): number {
-        for (let i = this.pos; i > 0; --i) {
-            if (pred(this.raw[i], i)) {
-                return i
+        for (let idx = this.pos; idx > 0; --idx) {
+            if (pred(this.raw[idx], idx)) {
+                return idx
             }
         }
         return -1
@@ -271,7 +271,7 @@ export default class Tape {
     /** Consumes the query starting at this position, or returns an empty string. */
     consumeEither(...queries: string[]): string {
         for (const query of queries) {
-            if (this.consumeAt(query)) {
+            if (this.consumeAt(query) !== '') {
                 return query
             }
         }
@@ -289,12 +289,12 @@ export default class Tape {
      * @see {@link consumeChunks}
      */
     consumeChunked(chunks: string[]): string[] | undefined {
-        const start = this.pos
+        const begin = this.pos
         const parts = []
         for (const [idx, chunk] of chunks.entries()) {
             const next = this.consumeAt(chunk)
-            if (!next) {
-                this.pos = start
+            if (next === '') {
+                this.pos = begin
                 return undefined
             }
             parts.push(next)
@@ -322,7 +322,7 @@ export default class Tape {
         let preWsPos = this.pos
         while (!this.isExhausted() && !isAtTerminator(this)) {
             const chunk = this.consume(isChunkPart)
-            if (!chunk) {
+            if (chunk === '') {
                 break
             }
             chunks.push(chunk)
@@ -358,10 +358,10 @@ export default class Tape {
         while (!this.isExhausted()) {
             let found = false
             for (const [idx, [flag, expansion]] of enumerate(flagPool)) {
-                if (!this.cur()) {
+                const ch = this.cur()
+                if (ch === undefined) {
                     break
                 }
-                const ch = this.cur()!
                 const isRange = flag[0] === '-'
                 if (isRange) {
                     if (ch >= flag[1] && ch <= flag[2]) {
@@ -371,7 +371,7 @@ export default class Tape {
                     found = true
                 }
                 if (found) {
-                    if (expansions.some(([i]) => i === idx)) {
+                    if (expansions.some(e => e[0] === idx)) {
                         return undefined
                     }
                     const charPos = cursor.translate(0, -(this.pos + 1))
@@ -391,7 +391,7 @@ export default class Tape {
         }
         return new Map(
             expansions
-                .sort(([idx1], [idx2]) => idx1 - idx2)
+                .sort((a, b) => a[0] - b[0])
                 .map(([idx, expansion, range]) => [
                     Object.entries(flagPool)[idx][0] as Flag,
                     { expansion, range },
@@ -424,14 +424,14 @@ export default class Tape {
         if (this.isReversed) {
             const rest = this.consume(ch => isLowerLetter(ch))
             const first = this.cur()
-            if (!first || !isUpperLetter(first)) {
+            if (first === undefined || !isUpperLetter(first)) {
                 return ''
             }
             this.adv()
             return first + rest
         }
         const first = this.cur()
-        if (!first || !isUpperLetter(first)) {
+        if (first === undefined || !isUpperLetter(first)) {
             return ''
         }
         this.adv()
@@ -567,7 +567,7 @@ export default class Tape {
     }
 
     private _isAtIdentifier(query: string, idx: number): boolean {
-        if (!query) {
+        if (query === '') {
             return true
         }
         if (idx === -1) {
@@ -579,7 +579,7 @@ export default class Tape {
         if (isLetter(this.raw[idx])) {
             // check boundary before match
             const prevIdx = idx - 1
-            if (prevIdx >= 0 && this.idRule.isStart(this.raw[prevIdx])) {
+            if (prevIdx >= 0 && this.idRule.isBegin(this.raw[prevIdx])) {
                 return false
             }
         }
@@ -626,7 +626,7 @@ export default class Tape {
      *
      * Assumes the current position is at the last character in the cluster.
      */
-    isAnyClear(start: number): boolean {
-        return this._isLeftClear(start) || this.isRightClear()
+    isAnyClear(begin: number): boolean {
+        return this._isLeftClear(begin) || this.isRightClear()
     }
 }

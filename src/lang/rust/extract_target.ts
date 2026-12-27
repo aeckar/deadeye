@@ -68,9 +68,9 @@ export const OPERAND_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
  *
  * Returns an empty string if there is no target.
  */
-export function extractTarget(docText: string, tokens: readonly Token[], begin: number): string {
-    const start = tokens[begin]?.begin ?? 0
-    return docText.slice(start, findTargetBound(tokens, begin, 1) ?? start)
+export function extractTarget(docText: string, tokens: readonly Token[], startIdx: number): string {
+    const begin = tokens[startIdx]?.begin ?? 0
+    return docText.slice(begin, findTargetBound(tokens, startIdx, 1) ?? begin)
 }
 
 /**
@@ -86,26 +86,22 @@ export function extractTarget(docText: string, tokens: readonly Token[], begin: 
 export function extractRustTargetReversed(
     docText: string,
     tokens: readonly Token[],
-    begin: number,
+    startIdx: number,
 ): string {
-    const end = tokens[begin]?.end ?? 0
-    return docText.slice(findTargetBound(tokens, begin, -1) ?? end, end)
+    const end = tokens[startIdx]?.end ?? 0
+    return docText.slice(findTargetBound(tokens, startIdx, -1) ?? end, end)
 }
 
 /**
  * Returns the offset where the target ends (or where it begins, if `step` is -1),
- * or `undefined` if there is no target.
+ * or `null` if there is no target.
  */
-function findTargetBound(
-    tokens: readonly Token[],
-    begin: number,
-    step: 1 | -1,
-): number | undefined {
+function findTargetBound(tokens: readonly Token[], startIdx: number, step: 1 | -1): number | null {
     const unclosed: string[] = [] // types of the brackets entered, but not exited
-    let bound: number | undefined
-    let returnTypeBound: number | undefined
-    let attributeBound: number | undefined
-    for (let idx = begin; idx >= 0 && idx < tokens.length; idx += step) {
+    let bound: number | null = null
+    let returnTypeBound: number | null = null
+    let attributeBound: number | null = null
+    for (let idx = startIdx; idx >= 0 && idx < tokens.length; idx += step) {
         if (step === -1 && unclosed.length === 0) {
             if (tokens[idx].kind === 'THIN_ARROW') {
                 returnTypeBound = bound

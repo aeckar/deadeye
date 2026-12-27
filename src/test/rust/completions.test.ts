@@ -22,7 +22,7 @@ function documentOf(content: string): TextDocument {
             lines.slice(0, line).join('\n').length +
             (line === 0 ? 0 : 1) +
             Math.min(character, lines[line].length),
-        positionAt(offset: number) {
+        positionAt(offset: number): Position {
             const before = content.slice(0, offset).split('\n')
             return new Position(before.length - 1, before.at(-1)!.length)
         },
@@ -77,7 +77,7 @@ function extracted(marked: string): [string, string] | undefined {
     const content = marked.slice(0, keyIdx) + marked.slice(keyIdx + 2)
     const document = documentOf(content)
     const action = match(document, marked[keyIdx], keyIdx)?.completion.action
-    if (!action?.name) {
+    if (!action || action.name === null) {
         return undefined
     }
     const { start, end } = action.range

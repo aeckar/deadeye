@@ -11,9 +11,9 @@ export type AsiResolver = (tokens: Token[]) => void
 
 /** Contains a cache of useful information for a given text document. */
 class DocumentInfo<ScopeKind extends string> {
-    private _tokens?: Token[]
-    private _scopes?: IntervalTree<Scope<ScopeKind>>
-    private _text?: string
+    private _tokens: Token[] | null = null
+    private _scopes: IntervalTree<Scope<ScopeKind>> | null = null
+    private _text: string | null = null
     private _version: number
 
     /** Persistent document context object, cached to reduce garbage collection. */
@@ -41,20 +41,20 @@ class DocumentInfo<ScopeKind extends string> {
 
     /** Returns the entire source code as a string */
     get text(): string {
-        if (!this._text) {
+        if (this._text === null) {
             this._text = this.document.getText()
         }
-        return this._text!
+        return this._text
     }
 
     /** Returns an array of every token in this file. */
     get tokens(): readonly Token[] {
         if (!this._tokens) {
             const text = this.text // rehydrated
-            const start = performance.now()
+            const beginTime = performance.now()
             const { language, asi } = this.langInfo
             this._tokens = language.tokenize(text)
-            const t = (performance.now() - start).toFixed(2)
+            const t = (performance.now() - beginTime).toFixed(2)
             if (log.logLevel === LogLevel.Info) {
                 log.info(
                     `${this.document.fileName}: Parsed ${this._tokens.length} tokens in ${t}ms `,
@@ -64,45 +64,45 @@ class DocumentInfo<ScopeKind extends string> {
                 asi(this._tokens)
             }
         }
-        return this._tokens!
+        return this._tokens
     }
 
     /** Returns an interval tree of every found scope in this file. */
     get scopes(): IntervalTree<Scope<ScopeKind>> {
         if (!this._scopes) {
             const tokens = this.tokens // rehydrated
-            const start = performance.now()
+            const beginTime = performance.now()
             this._scopes = this.langInfo.scopes.extractScopes(tokens)
-            const t = (performance.now() - start).toFixed(2)
+            const t = (performance.now() - beginTime).toFixed(2)
             if (log.logLevel === LogLevel.Info) {
                 log.info(
                     `${this.document.fileName}: Parsed ${this._scopes.items.length} scopes in ${t}ms `,
                 )
             }
         }
-        return this._scopes!
+        return this._scopes
     }
 
     registerChanges(changes: readonly TextDocumentContentChangeEvent[]) {
-        this._text = undefined
-        this._scopes = undefined
+        this._text = null
+        this._scopes = null
         this._version = this.document.version
         if (!this._tokens) {
             return // nothing cached yet, so the next read tokenizes from scratch
         }
         const text = this.text // rehydrated
-        let minEditStart = text.length
+        let minEditBegin = text.length
         for (const change of changes) {
-            if (change.rangeOffset < minEditStart) {
-                minEditStart = change.rangeOffset
+            if (change.rangeOffset < minEditBegin) {
+                minEditBegin = change.rangeOffset
             }
         }
-        const tokens = this._tokens! // stale
+        const tokens = this._tokens // stale
         let resumeIdx = tokens.length // only new tokens follow, unless one is affected below
         // linear search is fast enough here, since tokenization costs far more
         for (let idx = 0; idx < tokens.length; ++idx) {
             // an unknown token may be an unclosed literal, which the edit might close
-            if (tokens[idx].isUnknown || tokens[idx].end >= minEditStart) {
+            if (tokens[idx].isUnknown || tokens[idx].end >= minEditBegin) {
                 resumeIdx = idx
                 break
             }
@@ -113,9 +113,9 @@ class DocumentInfo<ScopeKind extends string> {
         const resumeOffset = tokens[resumeIdx - 1]?.end ?? 0
         tokens.length = resumeIdx
         const lang = this.langInfo.language
-        const start = performance.now()
+        const beginTime = performance.now()
         lang.tokenize(Tape.over(text, resumeOffset, lang.idRule), tokens)
-        const t = (performance.now() - start).toFixed(2)
+        const t = (performance.now() - beginTime).toFixed(2)
         if (log.logLevel === LogLevel.Info) {
             log.info(
                 `${this.document.fileName}: Parsed ${tokens.length - resumeIdx} tokens in ${t}ms `,
