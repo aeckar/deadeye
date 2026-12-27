@@ -8,13 +8,16 @@ import { bracketRules } from '@/utils/bracket_keys'
 
 const PAIRS: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}', '"': '"' }
 
-const tokensOf = cached((text: string): readonly Token[] => rustLanguage.tokenize(text))
+const rustTokensOf = cached((text: string): readonly Token[] => rustLanguage.tokenize(text))
 const scopesOf = cached((tokens: readonly Token[]) => rustScopes.extractScopes(tokens))
 
 type TypingConfig = {
     readonly rules?: readonly KeyRule[]
     readonly limit?: number | null
     readonly eol?: string
+
+    /** Given for a language other than Rust. Scopes are left out. */
+    readonly tokenize?: (text: string) => readonly Token[]
 }
 
 /** An edit made by a rule, and what is needed to revert it. */
@@ -25,9 +28,10 @@ type LastEdit = {
     readonly cursor: number
 }
 
-/** Types each key at `|` in Rust code, and returns the text with `|` at the cursor. */
+/** Types each key at `|` and returns the text with `|` at the cursor. */
 export function typeKeys(marked: string, keys: string, config: TypingConfig = {}): string {
-    const { rules = rustKeys.rules, limit = null, eol = '\n' } = config
+    const { rules = rustKeys.rules, limit = null, eol = '\n', tokenize } = config
+    const tokensOf = tokenize ?? rustTokensOf
     let cursor = marked.indexOf('|')
     let text = marked.slice(0, cursor) + marked.slice(cursor + 1)
     let last: LastEdit | null = null
@@ -51,9 +55,11 @@ export function typeKeys(marked: string, keys: string, config: TypingConfig = {}
                 text,
                 tokens,
                 scopesAt: e =>
-                    scopesOf(tokens)
-                        .search([e, e + 1])
-                        .sort((a, b) => a.begin - b.begin),
+                    tokenize
+                        ? []
+                        : scopesOf(tokens)
+                              .search([e, e + 1])
+                              .sort((a, b) => a.begin - b.begin),
                 cursor,
                 keyIn,
                 limit,

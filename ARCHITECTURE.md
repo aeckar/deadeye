@@ -173,6 +173,14 @@ A completion may also declare an `action`, which requests an edit from another e
 
 Languages may also declare **key rules**, defined in `key_edits.ts`, which change what a key does: breaking a line that becomes too long, ending a statement, or adding spaces around a symbol. Each rule is a function from the context of the key to the edits to be made before it is inserted, if any. Rules are applied in order, each to the result of the last. Like completion resolvers, they only describe the edits, which are applied by `TextInsertionService`. The rules in `utils/bracket_keys.ts` come last, and apply to every language.
 
+Rules that several languages may need are functions in `utils/` that take a configuration, and return the rule for one language. All of them expect a `Grammar`, defined in `grammar.ts`, which specifies the role of each kind of token in expressions.
+
+- `call_keys.ts`: Moves `.` past the closing bracket if an item cannot begin with it.
+- `list_keys.ts`: Begins the next item of a list, or leaves it.
+- `symbol_keys.ts`: Adds spaces around symbols.
+
+These should not depend on tokens, scopes, or formatting that only one language has. If a language has exceptions, it should handle them in its own rule first, as `break_line.ts` does for lists in Rust.
+
 Rules should follow the formatter of the language, so that formatting the file afterward changes as little as possible. The maximum length of a line is found by `LineLimitService`, from the configuration file of the formatter or else the first of `editor.rulers`. If a rule may guess wrong, its edit should be revertible by typing the same key again.
 
 ```mermaid
@@ -239,6 +247,7 @@ Tests are organized by language, then by subject.
 - `test/` (top level): tests that involve more than one language or the editor itself.
     - `editing.test.ts`: Typing and deletion in an actual editor. Reserved for behavior that depends on VS Code, since it is slow.
     - `bracket_keys.test.ts`: Rules for brackets, which apply to every language.
+    - `shared_keys.test.ts`: Rules shared between languages, applied to one other than Rust.
     - `type_keys.ts`: Simulates typing with every rule, without opening an editor.
 - `test/<lang>/`: tests for one language, named after the file they cover in `lang/<lang>/`.
     - `syntax.test.ts`: Tokens produced by `syntax.ts`.

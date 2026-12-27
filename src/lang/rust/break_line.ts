@@ -8,6 +8,7 @@ import { KeyContext, KeyEdit } from '@/schema/key_edits'
 import { Token, UnknownTokenKind } from '@/schema/syntax'
 import { closeOf, isClose, isOpen, openBefore } from '@/utils/brackets'
 import { Edits, NEW_LINE_KEYS, REST } from '@/utils/line'
+import { List } from '@/utils/list_keys'
 
 /** The maximum width of the fields of a nested struct literal on a single line. */
 const STRUCT_WIDTH = 18
@@ -17,14 +18,6 @@ const CONTINUE_KEYS = ',.&|{)}]'
 
 /** Keys that end an item in a list. */
 const END_KEYS = ',)}]'
-
-/** Tokens other than operands that an item in a list may end with. */
-const ITEM_END_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
-    'CLOSE_ANGLE',
-    'SHR',
-    'CLOSE_CURLY',
-    'LIFETIME',
-])
 
 /** Contents of these are not formatted, or may not be Rust at all. */
 const EXCLUDED_SCOPES: readonly string[] = [...MACRO_SCOPES, 'useImport']
@@ -125,24 +118,19 @@ function continueLine(line: RustLine, enclosingIdx: number, ctx: KeyContext): Ke
     const edits = Edits.newInstance(cursor)
     const prev = tokens[cursorIdx - 1]
     const isLineEnd = line.text.slice(cursor, line.end).trim() === ''
-    const isBlank = line.text.slice(line.begin, cursor).trim() === ''
     const isNested = enclosingIdx >= firstIdx // in brackets opened on this line
     if (!prev) {
         return undefined
     }
-    const itemEnd = keyIn === ' ' ? prev.end : cursor // leaves out the first of two spaces
     switch (keyIn) {
         case ',':
-            return isLineEnd ? nextItem() : undefined
         case ' ':
-            if (!isLineEnd) {
-                return undefined
-            }
-            return isBlank ? endList() : nextItemAfterSpace()
         case ')':
         case ']':
-        case '}':
-            return isLineEnd ? leaveList(keyIn) : undefined
+        case '}': {
+            const list = List.atCursor(line, enclosingIdx)
+            return list && continueRustList(line, list, ctx)
+        }
         case '.':
             return isNested ? undefined : nextCall()
         case '&':
@@ -152,122 +140,6 @@ function continueLine(line: RustLine, enclosingIdx: number, ctx: KeyContext): Ke
             return isLineEnd && !isNested ? beginBlock() : undefined
         default:
             return undefined
-    }
-
-    function nextItem(): KeyEdit | undefined {
-        if (!isLastItem() || isBlank || prev.kind === ('COMMA' as string)) {
-            return undefined
-        }
-        if (line.kindAt(enclosingIdx - 1) === 'FAT_ARROW') {
-            return leaveArm()
-        }
-        if (line.kindAt(enclosingIdx) === 'OPEN_BRAC' && line.isPacked(enclosingIdx, cursorIdx)) {
-            return undefined
-        }
-        if (
-            line.kindAt(enclosingIdx) === 'OPEN_CURLY' &&
-            !LIST_SCOPES.includes(line.blockScope(enclosingIdx) ?? '')
-        ) {
-            return undefined
-        }
-        const items = line.itemsIn(enclosingIdx, cursorIdx)
-        if (
-            items.length - 1 > line.lastSeparateItem(enclosingIdx, cursorIdx) ||
-            items.slice(1).some(([e]) => !line.endsLine(e - 1)) // already more than one per line
-        ) {
-            return undefined
-        }
-        if (isUnclosed(line, ...items.at(-1)!)) {
-            return undefined
-        }
-        const indent = line.indentAt(tokens[enclosingIdx + 1].begin)
-        // a space is often typed after a comma, but after two spaces it is meant to end the list
-        const skipsNext = keyIn === ' ' ? '\n' : NEW_LINE_KEYS
-        return edits
-            .replace(itemEnd, cursor, ',' + line.newLine(indent), true)
-            .finish({ skipsKey: true, skipsNext })
-    }
-
-    /** Does the same as `,` once a second space is typed after an item. */
-    function nextItemAfterSpace(): KeyEdit | undefined {
-        const isItemEnd = rustGrammar.operandKinds.has(prev.kind) || ITEM_END_KINDS.has(prev.kind)
-        return isItemEnd && line.text.slice(prev.end, cursor) === ' ' ? nextItem() : undefined
-    }
-
-    /** Does the same as `;` on the last line of a list, if the statement can be ended there. */
-    function endList(): KeyEdit | undefined {
-        const isClosure = line.kindAt(enclosingIdx - 1) === 'CLOSE_CLOSURE_PARAMS'
-        if (!isLastItem() || !isAfterItem() || isClosure) {
-            return undefined
-        }
-        const left = leaveList(line.textOf(cursorIdx))
-        // the parameters of a function are followed by its return type or body
-        if (!left || ctx.scopesAt(cursor).some(e => e.kind === 'fnParams')) {
-            return left
-        }
-        const ended = endRustStatement({ ...ctx, keyIn: ';', isRepeated: false })
-        return ended ? { ...ended, isRevertible: false } : left // only `;` can be typed again
-    }
-
-    /** Returns true if the previous line completes an item, ignoring comments. */
-    function isAfterItem(): boolean {
-        let idx = cursorIdx - 1
-        while (idx > enclosingIdx && COMMENT_KINDS.has(tokens[idx].kind)) {
-            idx -= 1
-        }
-        return ['COMMA', 'CLOSE_CURLY'].includes(line.kindAt(idx) ?? '')
-    }
-
-    /** Moves the cursor past the block of a match arm, since no comma is needed after it. */
-    function leaveArm(): KeyEdit | undefined {
-        const { end } = tokens[cursorIdx]
-        const isLastArm = isClose(tokens[cursorIdx + 1])
-        const text = isLastArm ? line.newLine(line.indentAt(end)) : ''
-        const skipped = end - cursor + text.length
-        return edits
-            .replace(itemEnd, cursor, '', true)
-            .replace(end, end, text)
-            .finish({ skipsKey: true, skipsNext: isLastArm ? NEW_LINE_KEYS : '', skipped })
-    }
-
-    /** Moves the cursor past the block of a closure, along with the bracket after it. */
-    function leaveClosure(): KeyEdit | undefined {
-        const next = tokens[cursorIdx + 1]
-        return next && line.text.slice(tokens[cursorIdx].end, next.end) === keyIn
-            ? edits.finish({ skipsKey: true, skipped: next.end - cursor })
-            : undefined
-    }
-
-    /** Moves the cursor past the bracket that ends the list, if it is the given one. */
-    function leaveList(closer: string): KeyEdit | undefined {
-        const close = tokens[cursorIdx]
-        if (isLastItem() && line.kindAt(enclosingIdx - 1) === 'CLOSE_CLOSURE_PARAMS') {
-            return leaveClosure()
-        }
-        if (!isLastItem() || line.text[close.begin] !== closer) {
-            return undefined
-        }
-        if (closer === '}') {
-            const scope = line.blockScope(enclosingIdx) ?? ''
-            if (!LIST_SCOPES.includes(scope) || (scope === 'match' && !isBlank)) {
-                return undefined
-            }
-        }
-        if (close.begin - line.indentAt(close.begin).length !== lineBeginAt(close.begin)) {
-            return undefined
-        }
-        const commas = line
-            .topLevel(enclosingIdx + 1, cursorIdx)
-            .filter(e => line.kindAt(e) === 'COMMA')
-        const itemStartIdx = (commas.at(-1) ?? enclosingIdx) + 1
-        const needsComma =
-            itemStartIdx < cursorIdx &&
-            !isBlank &&
-            line.allowsTrailingComma(enclosingIdx, itemStartIdx)
-        const text = (needsComma ? ',' : '') + line.newLine(line.indentAt(close.begin))
-        return edits
-            .replace(prev.end, close.begin, text, true)
-            .finish({ skipsKey: true, skipped: 1 }) // move past the bracket
     }
 
     function nextCall(): KeyEdit | undefined {
@@ -335,36 +207,81 @@ function continueLine(line: RustLine, enclosingIdx: number, ctx: KeyContext): Ke
         return undefined
     }
 
-    /** Returns true if the cursor is after the last item of a list with one item per line. */
-    function isLastItem(): boolean {
-        return (
-            enclosingIdx !== -1 &&
-            enclosingIdx < firstIdx &&
-            enclosingIdx + 1 < cursorIdx &&
-            line.endsLine(enclosingIdx) &&
-            closeOf(tokens, enclosingIdx) === cursorIdx
-        )
-    }
-
     function lineBeginAt(offset: number): number {
         return line.text.lastIndexOf('\n', offset - 1) + 1
     }
 }
 
-/** Returns true if the item ends inside of closure parameters or angle brackets. */
-function isUnclosed({ tokens }: RustLine, startIdx: number, endIdx: number): boolean {
-    const item = tokens.slice(startIdx, endIdx)
-    const params = item.filter(e => e.kind.endsWith('_CLOSURE_PARAMS')).at(-1)
-    if (params?.kind === ('OPEN_CLOSURE_PARAMS' as string)) {
-        return true
+/** Handles blocks and macros in lists, and otherwise does the same as in any language. */
+function continueRustList(line: RustLine, list: List, ctx: KeyContext): KeyEdit | undefined {
+    const { tokens, cursor, cursorIdx, keyIn } = line
+    const { openIdx, isBlank } = list
+    const isClosure = line.kindAt(openIdx - 1) === 'CLOSE_CLOSURE_PARAMS'
+    const isArm = line.kindAt(openIdx - 1) === 'FAT_ARROW'
+    const isCurly = line.kindAt(openIdx) === 'OPEN_CURLY'
+    const scope = isCurly ? (line.blockScope(openIdx) ?? '') : ''
+    if (keyIn === ',' || (keyIn === ' ' && !isBlank)) {
+        return keyIn === ',' || list.isAfterSpace ? nextItem() : undefined
     }
-    let depth = 0
-    for (let idx = startIdx; idx < endIdx; ++idx) {
-        if (tokens[idx].kind !== ('OPEN_ANGLE' as string) || rustGrammar.isOpenAngle(tokens, idx)) {
-            depth += rustGrammar.angleDepth(tokens[idx])
+    return keyIn === ' ' ? endList() : leaveList(keyIn)
+
+    function nextItem(): KeyEdit | undefined {
+        if (isArm) {
+            return isBlank || line.kindAt(cursorIdx - 1) === 'COMMA' ? undefined : leaveArm()
         }
+        const isPackedArray =
+            line.kindAt(openIdx) === 'OPEN_BRAC' && line.isPacked(openIdx, cursorIdx)
+        const commas = line.itemsIn(openIdx, cursorIdx).length - 1
+        return isPackedArray ||
+            (isCurly && !LIST_SCOPES.includes(scope)) ||
+            commas > line.lastSeparateItem(openIdx, cursorIdx)
+            ? undefined
+            : list.nextItem()
     }
-    return depth > 0
+
+    /** Does the same as `;` on the last line of a list, if the statement can be ended there. */
+    function endList(): KeyEdit | undefined {
+        if (!list.isAfterItem || isClosure) {
+            return undefined
+        }
+        const left = leaveList(line.textOf(cursorIdx))
+        // the parameters of a function are followed by its return type or body
+        if (!left || ctx.scopesAt(cursor).some(e => e.kind === 'fnParams')) {
+            return left
+        }
+        const ended = endRustStatement({ ...ctx, keyIn: ';', isRepeated: false })
+        return ended ? { ...ended, isRevertible: false } : left // only `;` can be typed again
+    }
+
+    /** Moves the cursor past the block of a match arm, since no comma is needed after it. */
+    function leaveArm(): KeyEdit {
+        const { end } = tokens[cursorIdx]
+        const isLastArm = isClose(tokens[cursorIdx + 1])
+        const text = isLastArm ? line.newLine(line.indentAt(end)) : ''
+        const skipped = end - cursor + text.length
+        return Edits.newInstance(cursor)
+            .replace(list.itemEnd, cursor, '', true)
+            .replace(end, end, text)
+            .finish({ skipsKey: true, skipsNext: isLastArm ? NEW_LINE_KEYS : '', skipped })
+    }
+
+    function leaveList(closer: string): KeyEdit | undefined {
+        if (isClosure) {
+            return leaveClosure()
+        }
+        if (closer === '}' && (!LIST_SCOPES.includes(scope) || (scope === 'match' && !isBlank))) {
+            return undefined
+        }
+        return list.leave(closer, e => line.allowsTrailingComma(openIdx, e))
+    }
+
+    /** Moves the cursor past the block of a closure, along with the bracket after it. */
+    function leaveClosure(): KeyEdit | undefined {
+        const next = tokens[cursorIdx + 1]
+        return next && line.text.slice(tokens[cursorIdx].end, next.end) === keyIn
+            ? Edits.newInstance(cursor).finish({ skipsKey: true, skipped: next.end - cursor })
+            : undefined
+    }
 }
 
 // =============================================================================================

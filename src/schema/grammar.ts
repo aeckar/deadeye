@@ -8,6 +8,9 @@ export type GrammarConfig = {
     /** @see {@link Grammar.operandKinds} */
     readonly operandKinds: readonly UnknownTokenKind[]
 
+    /** @see {@link Grammar.itemEndKinds} */
+    readonly itemEndKinds?: readonly UnknownTokenKind[]
+
     /** @see {@link Grammar.angleDepths} */
     readonly angleDepths?: Readonly<Record<UnknownTokenKind, number>>
 
@@ -21,6 +24,9 @@ export class Grammar {
         /** Tokens that may end an operand. */
         readonly operandKinds: ReadonlySet<UnknownTokenKind>,
 
+        /** Tokens that a type or an item in a list may end with, besides operands. */
+        readonly itemEndKinds: ReadonlySet<UnknownTokenKind>,
+
         /** How many more angle brackets are opened by each token than closed. */
         private readonly angleDepths: Readonly<Record<UnknownTokenKind, number>>,
 
@@ -29,7 +35,12 @@ export class Grammar {
     ) {}
 
     static newInstance(cfg: GrammarConfig): Grammar {
-        return new this(new Set(cfg.operandKinds), cfg.angleDepths ?? {}, cfg.pairs ?? {})
+        return new this(
+            new Set(cfg.operandKinds),
+            new Set(cfg.itemEndKinds),
+            cfg.angleDepths ?? {},
+            cfg.pairs ?? {},
+        )
     }
 
     /** Returns how many more angle brackets are opened by this token than closed. */
@@ -91,5 +102,25 @@ export class Grammar {
             }
         }
         return found
+    }
+
+    /** Returns true if this range ends inside of angle brackets or another pair of tokens. */
+    isUnclosed(tokens: readonly Token[], startIdx: number, endIdx: number): boolean {
+        const closeKinds = Object.values(this.pairs)
+        let isInPair = false
+        let depth = 0
+        for (let idx = startIdx; idx < endIdx; ++idx) {
+            const { kind } = tokens[idx]
+            if (this.pairs[kind] !== undefined) {
+                isInPair = true
+            } else if (closeKinds.includes(kind)) {
+                isInPair = false
+            }
+            const change = this.angleDepth(tokens[idx])
+            if (change < 0 || this.isOpenAngle(tokens, idx)) {
+                depth += change
+            }
+        }
+        return isInPair || depth > 0
     }
 }

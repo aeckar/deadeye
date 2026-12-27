@@ -19,14 +19,14 @@ export type SymbolKeysConfig = {
     /** Symbols that no other character can be added to. */
     readonly complete: readonly string[]
 
+    /** Longer symbols that there are no spaces around, but begin with one that may have them. */
+    readonly unspaced?: readonly string[]
+
     /** Operators that are unary, or part of a type, unless there is an operand before them. */
     readonly binaryKinds: readonly UnknownTokenKind[]
 
     /** Operators that may also follow a type. */
     readonly typeOperatorKinds?: readonly UnknownTokenKind[]
-
-    /** Tokens that a type may end with, besides operands. */
-    readonly typeEndKinds?: readonly UnknownTokenKind[]
 
     /** Tokens that there is no space between and `{`, besides brackets. */
     readonly blockPrefixKinds?: readonly UnknownTokenKind[]
@@ -68,6 +68,9 @@ function spaceSymbol(ctx: KeyContext, cfg: SymbolKeysConfig): KeyEdit | undefine
         }
         if (complete.includes(symbol)) {
             return completeSymbol()
+        }
+        if (cfg.unspaced?.includes(symbol) || complete.some(e => e.startsWith(symbol))) {
+            return undefined
         }
         if (kind === 'COLON') {
             return keyIn === ':' || keyIn === '=' ? undefined : addAfter()
@@ -116,8 +119,7 @@ function spaceSymbol(ctx: KeyContext, cfg: SymbolKeysConfig): KeyEdit | undefine
         }
         return (
             grammar.operandKinds.has(prevKind) ||
-            (cfg.typeOperatorKinds?.includes(kind) === true &&
-                cfg.typeEndKinds?.includes(prevKind) === true)
+            (cfg.typeOperatorKinds?.includes(kind) === true && grammar.itemEndKinds.has(prevKind))
         )
     }
 

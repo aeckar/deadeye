@@ -40,6 +40,7 @@ const rustGrammar = Grammar.newInstance({
         'CLOSE_BRAC',
         'QMARK',
     ],
+    itemEndKinds: ['CLOSE_ANGLE', 'SHR', 'CLOSE_CURLY', 'LIFETIME'],
     angleDepths: { OPEN_ANGLE: 1, TURBOFISH: 1, CLOSE_ANGLE: -1, SHR: -2 },
     pairs: { OPEN_CLOSURE_PARAMS: 'CLOSE_CLOSURE_PARAMS' },
 })

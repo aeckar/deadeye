@@ -29,7 +29,6 @@ export const spaceRustSymbols = spaceSymbols({
     ],
     binaryKinds: ['PLUS', 'MINUS', 'ASTERISK', 'SLASH', 'REM', 'AND', 'OR', 'XOR'],
     typeOperatorKinds: ['PLUS', 'OR', 'EQUALS'],
-    typeEndKinds: ['LIFETIME', 'CLOSE_ANGLE', 'SHR', 'CLOSE_CURLY'],
     blockPrefixKinds: ['PATH_SEP', 'OPEN_ANGLE', 'TURBOFISH', 'BANG', 'DOLLAR', 'AND'],
     importKinds: ['PATH_SEP', 'USE'],
     isExcluded,

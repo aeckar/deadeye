@@ -101,7 +101,7 @@ export class Line {
 
     protected constructor(
         ctx: KeyContext,
-        private readonly grammar: Grammar,
+        readonly grammar: Grammar,
     ) {
         const { text, tokens, cursor, keyIn, limit } = ctx
         this.text = text
