@@ -15,18 +15,22 @@ jobs:
         steps:
             - uses: actions/checkout@v4
 
+            - uses: pnpm/action-setup@v6
+              with:
+                  version: 11
+
             - uses: actions/setup-node@v4
               with:
-                  node-version: '20'
-                  cache: 'npm'
+                  node-version: '22' # required by pnpm 11
+                  cache: 'pnpm'
 
-            - run: npm ci
+            - run: pnpm install --frozen-lockfile
 
             # Linux needs a virtual display for VS Code to launch
             - name: Run tests (Linux)
               if: runner.os == 'Linux'
-              run: xvfb-run -a npm test
+              run: xvfb-run -a pnpm test
 
             - name: Run tests (Windows/macOS)
               if: runner.os != 'Linux'
-              run: npm test
+              run: pnpm test

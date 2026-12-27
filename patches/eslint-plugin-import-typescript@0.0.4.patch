@@ -1,0 +1,37 @@
+diff --git a/index.js b/index.js
+index f66d6e3da939e30a6823556ee38457eafb8654aa..d0fd0b827356be00380e725bff929af84de29a77 100644
+--- a/index.js
++++ b/index.js
+@@ -69,12 +69,12 @@ function getBaseUrlAndPaths(baseDir) {
+ }
+ 
+ function getExpectedPath(absolutePath, baseUrl, importPrefixToAlias, onlyPathAliases, onlyAbsoluteImports) {
+-  const relativeToBasePath = path.relative(baseUrl, absolutePath);
++  const relativeToBasePath = path.relative(baseUrl, absolutePath).replace(/\\/g, '/');
+   if (!onlyAbsoluteImports) {
+     for (let prefix of Object.keys(importPrefixToAlias)) {
+       const aliasPath = importPrefixToAlias[prefix];
+       // assuming they are either a full path or a path ends with /*, which are the two standard cases
+-      const importPrefix = prefix.endsWith("/*") ? prefix.replace("/*", "") : prefix;
++      const importPrefix = (prefix.endsWith("/*") ? prefix.replace("/*", "") : prefix).replace(/^\.\//, '');
+       const aliasImport = aliasPath.endsWith("/*") ? aliasPath.replace("/*", "") : aliasPath;
+       if (relativeToBasePath.startsWith(importPrefix)) {
+         return `${aliasImport}${relativeToBasePath.slice(importPrefix.length)}`;
+@@ -82,7 +82,7 @@ function getExpectedPath(absolutePath, baseUrl, importPrefixToAlias, onlyPathAli
+     }
+   }
+   if (!onlyPathAliases) {
+-    return relativeToBasePath;
++    return relativeToBasePath.replace(/\\/g, '/');
+   }
+ }
+ 
+@@ -111,7 +111,7 @@ function generateRule(context, errorMessagePrefix, importPathConditionCallback)
+     ImportDeclaration(node) {
+       const source = node.source.value;
+       if (importPathConditionCallback(source)) {
+-        const filename = context.getFilename();
++        const filename = context.filename ?? context.getFilename?.() ?? '<unknown>';
+ 
+         const absolutePath = path.normalize(
+           path.join(path.dirname(filename), source)
