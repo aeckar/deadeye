@@ -15,6 +15,7 @@ import { Token } from '@/schema/syntax'
 import Tape from '@/tape'
 import { toSnakeCase } from '@/utils/char_type'
 import { TRIVIA } from '@/utils/constants'
+import { indentAt } from '@/utils/strings'
 import { CodeAction, Command, Range } from 'vscode'
 
 /** Scopes whose contents can be moved to a function. */
@@ -184,8 +185,8 @@ export function finishFunction(text: string, cursor: number): CursorEdit {
     if (column === -1) {
         return { edits: [], cursor }
     }
-    const prevLine = text.slice(0, lineBegin).trimEnd().split('\n').at(-1)!
-    const indent = Tape.isWs(line[0]) ? '' : /^[ \t]*/.exec(prevLine)![0]
+    const prevEnd = text.slice(0, lineBegin).trimEnd().length
+    const indent = Tape.isWs(line[0]) ? '' : indentAt(text, prevEnd)
     return {
         edits: indent === '' ? [] : [{ begin: lineBegin, end: lineBegin, text: indent }],
         cursor: lineBegin + column + indent.length,

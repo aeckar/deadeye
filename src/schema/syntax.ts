@@ -9,6 +9,9 @@ import { Member } from '@/utils/types'
 
 const QUOTE = /["']/
 
+/** @see {@link Token.bracketHash} */
+const ANGLE_HASH = hashCode('ANGLE') << 1
+
 // =============================================================================================
 // Tokens
 // =============================================================================================
@@ -113,20 +116,7 @@ export class Token extends Span {
         if (!this.isOpenBracket()) {
             return -1
         }
-        const closeHash = ~this.bracketHash
-        let depth = 0
-        for (let idx = startIdx; idx < tokens.length; ++idx) {
-            const tok = tokens[idx]
-            if (depth === 0 && tok.bracketHash === closeHash) {
-                return idx
-            }
-            if (tok.isOpenBracket()) {
-                depth += 1
-            } else if (tok.isCloseBracket()) {
-                depth -= 1
-            }
-        }
-        return -1
+        return this.findMatch(tokens, startIdx, 1)
     }
 
     /**
@@ -139,17 +129,28 @@ export class Token extends Span {
         if (!this.isCloseBracket()) {
             return -1
         }
-        const openHash = ~this.bracketHash
+        return this.findMatch(tokens, startIdx, -1)
+    }
+
+    /**
+     * Angle brackets between any others are ignored, since they may be comparisons: `(a < b)`.
+     *
+     * Stops at any bracket that is closed without being opened, or the reverse if going backwards.
+     */
+    private findMatch(tokens: readonly Token[], startIdx: number, step: 1 | -1): number {
+        const isAngle = this.isAngleBracket()
         let depth = 0
-        for (let idx = startIdx; idx >= 0; --idx) {
+        for (let idx = startIdx; idx >= 0 && idx < tokens.length; idx += step) {
             const tok = tokens[idx]
-            if (depth === 0 && tok.bracketHash === openHash) {
-                return idx
+            if (!tok.isBracket() || (!isAngle && tok.isAngleBracket())) {
+                continue
             }
-            if (tok.isCloseBracket()) {
+            if (tok.isOpenBracket() === this.isOpenBracket()) {
                 depth += 1
-            } else if (tok.isOpenBracket()) {
+            } else if (depth !== 0) {
                 depth -= 1
+            } else {
+                return tok.bracketHash === ~this.bracketHash ? idx : -1
             }
         }
         return -1
@@ -263,6 +264,11 @@ export class Token extends Span {
 
     isCloseBracket(): boolean {
         return this.isBracket() && (this.bracketHash & 1) === 1
+    }
+
+    /** Returns true if this is `<` or `>`, which may be a comparison, unlike other brackets. */
+    isAngleBracket(): boolean {
+        return this.bracketHash === ANGLE_HASH || this.bracketHash === ~ANGLE_HASH
     }
 
     /** Returns true if this is a string or character literal. */

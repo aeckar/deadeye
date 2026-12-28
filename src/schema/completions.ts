@@ -238,6 +238,9 @@ export type CompletionConfig = {
     /** @see {@link Completion.snippet} */
     readonly snippet: string
 
+    /** @see {@link Completion.edit} */
+    readonly edit?: CursorEdit
+
     /** @see {@link Completion.action} */
     readonly action?: CompletionActionConfig
 
@@ -280,6 +283,9 @@ export class Completion {
         /** The snippet that replaces the {@link target}. */
         readonly snippet: string,
 
+        /** If not `null`, is applied instead of replacing the {@link target}. */
+        readonly edit: CursorEdit | null,
+
         /**
          * The ranges in the source file within `target` that represent tokens
          * in the shorthand that would be replaced with illegal language constructs if triggered.
@@ -317,8 +323,8 @@ export class Completion {
         readonly action: CompletionAction | null,
 
         /**
-         * If true, the key that was pressed is not typed, and {@link target} refers to the
-         * document as it was before the key.
+         * If true, the key that was pressed is not typed, and both {@link target} and {@link edit}
+         * refer to the document as it was before the key.
          *
          * Only applies to completions without a trigger.
          */
@@ -346,6 +352,7 @@ export class Completion {
             cfg.preview,
             cfg.target,
             cfg.snippet,
+            cfg.edit ?? null,
             errors,
             null, //todo warnings
             cfg.insertAt ?? null,
@@ -370,11 +377,15 @@ export class CompletionContext<ScopeKind extends string> {
 
     private constructor(
         private readonly document: TextDocument,
-        protected readonly keyIn: string,
+
+        /** The key that was pressed, which is not in the document yet. */
+        readonly keyIn: string,
+
+        /** The position after the key is typed. */
         readonly cursor: Position,
         readonly docInfo: DocumentInfo<ScopeKind>,
     ) {
-        const keyPos = this.cursor.translate(0, -this.keyIn.length) // not in the document yet
+        const keyPos = this.cursor.translate(0, -this.keyIn.length)
         this.scopesAtCursor = this.docInfo.selectScopes(document.offsetAt(keyPos))
         this._line = this.newLineBuffer() // initialize last
     }

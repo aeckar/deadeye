@@ -6,6 +6,9 @@
 //!   by `infer_type.ts`
 //! - `matchWords`: Names anywhere else
 //!
+//! `joinWords` does the same for the keys that finish code, `finish_statement.ts`
+//! and `finish_item.ts`.
+//!
 //! Since `matchWords` accepts almost any words, its completion must be declared last. It also skips
 //! those in `prefixes.ts`, so that the name of a function to be extracted is left
 //! to `extract_function.ts`.
@@ -51,7 +54,11 @@ const FIELD_BEGIN: readonly string[] = [
 /** Tokens before `const` where it does not declare a constant. */
 const NOT_CONST: readonly string[] = ['ASTERISK', 'OPEN_ANGLE', 'COMMA']
 
-const WORD = /^\p{XID_Continue}+$/u
+/** Tokens that directly come before the name of a type being declared. */
+const TYPE_KEYWORDS: ReadonlySet<UnknownTokenKind> = new Set(['STRUCT', 'ENUM', 'UNION', 'TRAIT'])
+
+/** A single name, keyword or number. */
+export const WORD = /^\p{XID_Continue}+$/u
 
 /** Keywords that may come directly after a name in valid code, so these are never part of one. */
 const AFTER_NAME: ReadonlySet<UnknownTokenKind> = new Set([
@@ -114,11 +121,10 @@ export type NameMatch = {
 }
 
 /**
- * Returns the name being declared directly before the cursor, if it is either:
+ * Returns the name being declared directly before the cursor, if it is one of the following:
  * - Two or more words followed by a space: `let my var `
  * - One or more words followed by `is`: `let my var is`
- *
- * Neither is ever valid Rust, so ordinary code is not matched.
+ * - A single word followed by a space, if this is a variable or constant: `let a `
  */
 export function matchName(
     ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
@@ -157,7 +163,7 @@ export function matchName(
     const isTyped = words.length > 1 && words.at(-1)!.text === 'is' && !left.endsWith(' ')
     if (isTyped) {
         words.pop()
-    } else if (words.length < 2 || !ENDS_IN_SPACE.test(left)) {
+    } else if (words.length < (isBinding ? 1 : 2) || !ENDS_IN_SPACE.test(left)) {
         return undefined
     }
     const chunks = words.map(e => e.text)
@@ -168,8 +174,9 @@ export function matchName(
         return undefined
     }
     const needsType = keyword === 'const' || keyword === 'static'
-    const name = needsType ? toScreamCase(chunks) : toSnakeCase(chunks)
-    if (rustLanguage.tokenize(name)[0].kind !== 'ID') {
+    const isWritten = !isTyped && chunks.length === 1 && !needsType
+    const name = isWritten ? chunks[0] : needsType ? toScreamCase(chunks) : toSnakeCase(chunks)
+    if (chunks[0] !== '_' && rustLanguage.tokenize(name)[0].kind !== 'ID') {
         return undefined // keyword, or begins with a digit
     }
     return {
@@ -217,8 +224,11 @@ export type WordsMatch = {
     /** The name, formatted according to what it most likely refers to. */
     readonly name: string
 
-    /** The number of characters between the beginning of the name and the cursor. */
-    readonly length: number
+    /** The offset of the first word. */
+    readonly begin: number
+
+    /** The offset after the last word, which excludes any spaces after it. */
+    readonly end: number
 }
 
 /**
@@ -230,21 +240,30 @@ export type WordsMatch = {
 export function matchWords(
     ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
 ): WordsMatch | undefined {
-    const left = ctx.left().rest()
-    if (
-        !ENDS_IN_SPACE.test(left) ||
-        /^\p{XID_Continue}/u.test(ctx.right().rest()) ||
-        ctx.inScope(['macroRules', 'procMacro'])
-    ) {
+    if (!ENDS_IN_SPACE.test(ctx.left().rest())) {
+        return undefined
+    }
+    const { document, tokens } = ctx.docInfo
+    const end = document.offsetAt(ctx.cursor.translate(0, -ctx.keyIn.length))
+    const endIdx = Token.indexFrom(tokens, end)
+    return tokens[endIdx - 1]?.end === end ? joinWords(ctx, endIdx) : undefined
+}
+
+/**
+ * Returns the name formed by the words up to the given token, which must be in the line of the
+ * cursor. After `struct` and alike, a single word is also formatted.
+ *
+ * @param endIdx The token after the last word.
+ */
+export function joinWords(
+    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
+    endIdx: number,
+): WordsMatch | undefined {
+    if (/^\p{XID_Continue}/u.test(ctx.right().rest()) || ctx.inScope(['macroRules', 'procMacro'])) {
         return undefined
     }
     const { docInfo } = ctx
-    const { document, text, tokens } = docInfo
-    const end = document.offsetAt(ctx.cursor.translate(0, -1)) // excludes key-in
-    const endIdx = Token.indexFrom(tokens, end)
-    if (tokens[endIdx - 1]?.end !== end) {
-        return undefined // inside of a comment or string
-    }
+    const { text, tokens } = docInfo
     let startIdx = endIdx
     while (startIdx > 0 && isPart(startIdx - 1)) {
         startIdx -= 1
@@ -253,12 +272,22 @@ export function matchWords(
         startIdx += 1 // keywords before the name, such as `return`
     }
     const chunks = tokens.slice(startIdx, endIdx).map(e => text.slice(e.begin, e.end))
-    if (chunks.length < 2 || hasPrefix()) {
+    const prevKind: UnknownTokenKind = tokens[startIdx - 1]?.kind ?? 'UNKNOWN'
+    if (chunks.length === 1 && TYPE_KEYWORDS.has(prevKind)) {
+        chunks.push(
+            ...chunks
+                .pop()!
+                .split('_')
+                .filter(e => e !== ''),
+        )
+    } else if (chunks.length < 2 || hasPrefix() || isRawPointer()) {
         return undefined
     }
+    const { begin } = tokens[startIdx]
+    const { end } = tokens[endIdx - 1]
     const name = formatName()
-    return rustLanguage.tokenize(name)[0].kind === 'ID'
-        ? { name, length: end + 1 - tokens[startIdx].begin }
+    return name !== text.slice(begin, end) && rustLanguage.tokenize(name)[0]?.kind === 'ID'
+        ? { name, begin, end }
         : undefined
 
     /** Returns true if the token is a word that may be part of the same name as the next one. */
@@ -282,16 +311,20 @@ export function matchWords(
             )
     }
 
+    /** Returns true if these are the operator `&raw const` or `&raw mut`, and its operand. */
+    function isRawPointer(): boolean {
+        return prevKind === 'AND' && chunks[0] === 'raw' && ['const', 'mut'].includes(chunks[1])
+    }
+
     function formatName(): string {
-        const prevKind: UnknownTokenKind = tokens[startIdx - 1]?.kind ?? 'UNKNOWN'
         const isPointer = tokens[startIdx - 2]?.kind === 'ASTERISK' // `*const T`
         if ((prevKind === 'CONST' && !isPointer) || prevKind === 'STATIC') {
             return toScreamCase(chunks)
         }
-        return isType(prevKind) ? toPascalCase(chunks) : toSnakeCase(chunks)
+        return isType() ? toPascalCase(chunks) : toSnakeCase(chunks)
     }
 
-    function isType(prevKind: UnknownTokenKind): boolean {
+    function isType(): boolean {
         if (ctx.inScope('useImport')) {
             return false // most likely a module
         }
@@ -300,13 +333,13 @@ export function matchWords(
         return (
             TYPE_BEGIN.has(prevKind) ||
             TYPE_SCOPES.includes(scope?.kind ?? '') ||
-            (prevKind === 'FOR' && /\bimpl\b/.test(left)) ||
-            beginsTypeArgs(prevKind)
+            (prevKind === 'FOR' && /\bimpl\b/.test(ctx.left().rest())) ||
+            beginsTypeArgs()
         )
     }
 
     /** Unlike type arguments, comparisons have a space before `<` when formatted. */
-    function beginsTypeArgs(prevKind: UnknownTokenKind): boolean {
+    function beginsTypeArgs(): boolean {
         return (
             prevKind === 'TURBOFISH' ||
             (prevKind === 'OPEN_ANGLE' && tokens[startIdx - 2]?.end === tokens[startIdx - 1].begin)

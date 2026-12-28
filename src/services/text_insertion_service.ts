@@ -172,13 +172,16 @@ class TextInsertionService {
 
     /** Returns true if the completion was applied. Otherwise, the user is told why. */
     static async runCompletion(editor: TextEditor, completion: Completion): Promise<boolean> {
-        const { action, endCursorPos, snippet, target } = completion
+        const { action, edit, endCursorPos, snippet, target } = completion
         const unavailable = action && findUnavailable(action.extensionId)
         if (unavailable) {
             notifyFailure(unavailable, action)
             return false // keep shorthand
         }
-        if (!(await editor.insertSnippet(new SnippetString(snippet), target))) {
+        const applied = edit
+            ? await this.applyEdits(editor, edit)
+            : await editor.insertSnippet(new SnippetString(snippet), target)
+        if (!applied) {
             notifyFailure(
                 'The file was changed at the same time, most likely by a formatter or another extension.',
                 null,
@@ -264,17 +267,23 @@ class TextInsertionService {
             await this.applyEdits(
                 editor,
                 action.finish(document.getText(), document.offsetAt(active)),
+                false,
             )
         } catch (e) {
             log.error(`Exception while finishing code action: ${e}`)
         }
     }
 
-    /** Applies the edits so that they are undone along with the last one, and moves the cursor. */
+    /**
+     * Applies the edits and moves the cursor. Returns true if this succeeded.
+     *
+     * @param isUndoStop If false, these are undone along with the last edit.
+     */
     private static async applyEdits(
         editor: TextEditor,
         { edits, cursor }: CursorEdit,
-    ): Promise<void> {
+        isUndoStop: boolean = true,
+    ): Promise<boolean> {
         const context = DocumentContext.newInstance(editor.document)
         if (edits.length !== 0) {
             const applied = await editor.edit(
@@ -283,13 +292,15 @@ class TextInsertionService {
                         editBuilder.replace(context.range(begin, end), text)
                     }
                 },
-                { undoStopBefore: false, undoStopAfter: false },
+                { undoStopBefore: isUndoStop, undoStopAfter: isUndoStop },
             )
             if (!applied) {
-                return
+                return false
             }
         }
         editor.selection = context.selection(cursor)
+        editor.revealRange(editor.selection) // unlike typing, does not scroll otherwise
+        return true
     }
 
     /** Renames the symbol at the cursor, along with every reference to it. */

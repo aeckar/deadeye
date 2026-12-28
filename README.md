@@ -83,6 +83,7 @@ Type a name as separate words, followed by two spaces. Its format depends on whe
 | `a.my method`                    | `a.my_method`                           |
 | `foo(a, my arg`                  | `foo(a, my_arg`                         |
 | `let my var`                     | `let my_var = `                         |
+| `let a`                          | `let a = `                              |
 | `const max size`                 | `const MAX_SIZE: usize`                 |
 | `fn f(first name`                | `fn f(first_name: `                     |
 | `let a: my type`                 | `let a: MyType`                         |
@@ -90,6 +91,36 @@ Type a name as separate words, followed by two spaces. Its format depends on whe
 
 - To add a type to a variable, end its name with `is` and one space: `let user count is` becomes `let user_count: usize`.
 - After the type, type ` is` to begin the assignment: `const A: u8 is` becomes `const A: u8 = `. The space is optional after a symbol: `[u8; 7]is` becomes `[u8; 7] = `. If the type was guessed from the name, it is selected, so press Tab first to keep it. If it cannot be guessed, the cursor stops there.
+
+### Finish code with `;` and `,`
+
+Press `;` anywhere in unfinished code to complete it and move on. Separate words directly before the cursor are combined into a name first.
+
+| Where                                             | What `;` does                                                                         |
+| :------------------------------------------------ | :------------------------------------------------------------------------------------ |
+| After the name of a function                      | Adds `()` and moves inside                                                            |
+| In the parameters                                 | Adds `->` and moves after it                                                          |
+| After `->`                                        | Adds the body and moves inside. The arrow is removed if there is no type              |
+| In a statement                                    | Ends it and moves to a new line. An empty `: ` or `= ` is removed                     |
+| In a `return`, `break`, `continue` or last value  | Leaves the block, and ends the statement around it if needed                          |
+| On a blank line                                   | Leaves the block. If the last line is a call that can be returned, its `;` is removed |
+| After `struct A`, `mod a` or a method in a trait  | Ends the declaration without a body                                                   |
+| After `enum A`, `impl A`, `if a`, `match a`, etc. | Adds the body and moves inside                                                        |
+| After `for a`                                     | Adds `in`                                                                             |
+| In a `match`                                      | Adds `=>` after a pattern, a block after `=>`, or `,` after a value                   |
+| In an array with one item                         | Begins its length: `[0; ▮]`. Press `;` again to remove it and end the statement       |
+
+For example, typing `fn my func;a: u8;u8;` gives:
+
+```rust
+fn my_func(a: u8) -> u8 {
+    ▮
+}
+```
+
+Press `,` anywhere in an item of a list to add a comma after the item and move there: `foo(a.b(c), d▮ + 1)` becomes `foo(a.b(c), d + 1,▮)`. At the end of an item, `,` is typed as usual.
+
+Both keys are also typed as usual in strings, comments and macro definitions, or if a bracket is missing. Undo restores the code as it was before the key.
 
 ### Expand shorthands
 

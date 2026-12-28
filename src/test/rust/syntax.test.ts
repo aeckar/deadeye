@@ -274,6 +274,27 @@ suite('Rust Tokenizer', () => {
         }
     })
 
+    test('comparisons between brackets do not affect which ones match', () => {
+        for (const [src, open, close] of [
+            ['f((a < b), c)', 2, 8],
+            ['f(a > b); g()', 1, 7],
+            ['{ a < b }', 0, 8],
+            ['f(<A<B>>::c, (d))', 1, 16],
+            ['Vec<(A, B)>', 3, 10],
+            ['(a < b) > c', 3, -1],
+            ['(a]; (b)', 0, -1],
+        ] as const) {
+            const tokens = rustLanguage.tokenize(src)
+            const openIdx = tokens.findIndex(e => e.begin === open)
+            const closeIdx = tokens.findIndex(e => e.begin === close)
+            assert.strictEqual(tokens[openIdx].findCloseBracket(tokens, openIdx + 1), closeIdx, src)
+            if (closeIdx !== -1) {
+                const found = tokens[closeIdx].findOpenBracket(tokens, closeIdx - 1)
+                assert.strictEqual(found, openIdx, src)
+            }
+        }
+    })
+
     test('names may contain non-ASCII letters', () => {
         for (const [src, kind] of [
             ['一', 'ID'],

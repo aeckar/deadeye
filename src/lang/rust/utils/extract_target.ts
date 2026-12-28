@@ -1,8 +1,10 @@
 //! Finds the type or expression next to a token, such as `foo(a)` in `let x = foo(a)`.
 //!
 //! Used by the slice completion, which wraps the code before it: `foo(a).s` becomes `[foo(a)]`.
-//! Independent of the other utilities. Unlike `extract_function.ts`, this never moves code elsewhere,
-//! and finds a single operand instead of everything since the start of the scope.
+//! Unlike `extract_function.ts`, this never moves code elsewhere, and finds a single operand instead
+//! of everything since the start of the scope.
+//!
+//! `code_view.ts` also uses this to tell apart operators and brackets.
 import rustLanguage from '@/lang/rust/syntax'
 import { Token, TokenKind, UnknownTokenKind } from '@/schema/syntax'
 
@@ -34,7 +36,7 @@ const SIGIL_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
 ])
 
 /** Tokens that may end an operand. */
-const OPERAND_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
+export const OPERAND_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
     'ID',
     'META_ID',
     'RAW_IDENT',
@@ -179,7 +181,7 @@ function findTargetBound(tokens: readonly Token[], startIdx: number, step: 1 | -
 }
 
 /** Returns every angle bracket in the token (e.g. `>>`) as its own token. */
-function splitBrackets(tok: Token): Token[] {
+export function splitBrackets(tok: Token): Token[] {
     if (tok.kind === 'TURBOFISH') {
         const kind = 'OPEN_ANGLE' as TokenKind
         return [Token.newInstance(tok.begin, tok.length, rustLanguage.tagForKind(kind)!, kind)]

@@ -4,10 +4,12 @@ import {
     extractFunctionAction,
     functionNameBefore,
 } from '@/lang/rust/utils/extract_function'
-import { extractRustTargetReversed } from '@/lang/rust/utils/extract_target'
+import { extractRustTargetReversed, OPERAND_KINDS } from '@/lang/rust/utils/extract_target'
+import { finishItem } from '@/lang/rust/utils/finish_item'
+import { finishStatement, skipSpace } from '@/lang/rust/utils/finish_statement'
 import { matchHeader } from '@/lang/rust/utils/match_header'
 import { matchName, matchItemName, matchWords } from '@/lang/rust/utils/match_name'
-import { Completion, CompletionContext, CompletionRegistry } from '@/schema/completions'
+import { Completion, CompletionContext, CompletionRegistry, CursorEdit } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
 import { Token, UnknownTokenKind } from '@/schema/syntax'
 import Tape from '@/tape'
@@ -186,22 +188,6 @@ const EXPR_SCOPES = [
     'macroArm',
 ] as const
 
-/** Tokens that the left side of an operator may end with. */
-const OPERAND_END_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
-    'ID',
-    'RAW_IDENT',
-    'META_ID',
-    'SELF',
-    'AWAIT',
-    'TRUE',
-    'FALSE',
-    'INTEGER',
-    'FLOAT',
-    'QMARK',
-    'CLOSE_PAREN',
-    'CLOSE_BRAC',
-])
-
 /** Every form is two characters long, so that a single lookup is enough. */
 const OPERATORS: Readonly<Record<string, string>> = {
     za: '+',
@@ -255,9 +241,73 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
     },
     {
         docs: md`
+            Finishes the code at the cursor, and moves on to what is written next.
+
+            Separate words before the cursor are always combined into a name.
+
+            \`fn my name;\` → \`fn my_name(/* stop here */)\`
+
+            \`fn f(a: u8;)\` → \`fn f(a: u8) -> /* stop here */\`
+
+            \`fn f() -> u8;\` → \`fn f() -> u8 { /* stop here */ }\`
+
+            A part that is left empty is removed, such as the arrow if there is no return type.
+
+            Statements are ended from anywhere inside of them, and the cursor moves to a new line. If
+            the statement returns from its block, the cursor moves after the block instead.
+
+            Declarations are ended if they are valid without a block, such as \`struct A;\`. Otherwise,
+            a block is added.
+
+            A space typed after one that this added is ignored.
+
+            Applied immediately.
+
+            **Constraints:**
+
+            - Not in a string, comment or the definition of a macro
+            - No missing brackets
+        `,
+        minLookbehind: 1,
+        trigger: '',
+        resolver(ctx) {
+            if (ctx.keyIn === ';') {
+                return replaceKey(ctx, finishStatement(ctx))
+            }
+            return ctx.keyIn === ' ' ? replaceKey(ctx, skipSpace(ctx)) : undefined
+        },
+    },
+    {
+        docs: md`
+            Adds a comma after the current item of the nearest list, and moves the cursor there.
+
+            \`[foo(a,)]\` → \`[foo(a, /* stop here */)]\`
+
+            \`[a + (b * c,)]\` → \`[a + (b * c), /* stop here */]\`
+
+            Lists are arguments, parameters, type arguments, tuples, arrays, fields, variants, imports and
+            the arms of a \`match\`.
+
+            Applied immediately.
+
+            **Constraints:**
+
+            - Not in a string, comment or the definition of a macro
+            - Not already at the end of the item, where it is typed as usual
+        `,
+        minLookbehind: 1,
+        trigger: '',
+        resolver(ctx) {
+            return ctx.keyIn === ',' ? replaceKey(ctx, finishItem(ctx)) : undefined
+        },
+    },
+    {
+        docs: md`
             Formats a name written as separate words, and begins a type annotation or assignment.
 
             \`let my var  \` → \`let my_var = \`
+
+            \`let a  \` → \`let a = \`
 
             \`const max size  \` → \`const MAX_SIZE: usize\`
 
@@ -276,7 +326,7 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
             - One of the following:
                 - After \`let\`, \`const\` or \`static\`
                 - Nearest scope is \`fnParams\`, \`closureParams\`, \`struct\` or \`enumEntryStruct\`
-            - Two or more words, unless followed by \`is\`
+            - Two or more words, unless followed by \`is\` or after \`let\`, \`const\` or \`static\`
         `,
         minLookbehind: 'a b '.length,
         trigger: ' ',
@@ -681,12 +731,12 @@ Insert \`if\` block, then move to conditional.
                     return undefined
                 }
             }
-            const header = form === 'else' ? 'else' : 'else if $1'
+            const [header, body] = form === 'else' ? ['else', '$0'] : ['else if $0', '']
             return Completion.newInstance({
                 preview: md`Insert \`${form}\` block after current \`if\` block, then move there.`,
                 // begins at the margin, so that the snippet is not indented any further
                 target: new Range(ctx.cursor.with({ character: 0 }), context.pos(scope.end + 1)),
-                snippet: `${outer}} ${header} {\n${outer}\t$0\n${outer}}`,
+                snippet: `${outer}} ${header} {\n${outer}\t${body}\n${outer}}`,
             })
         },
     },
@@ -1238,7 +1288,7 @@ Insert \`#[derive()]\`.
                 found &&
                 Completion.newInstance({
                     preview: md`Insert \`${found.name}\`.`,
-                    target: rangeBefore(ctx.cursor, found.length),
+                    target: rangeBefore(ctx.cursor, found.end + ctx.keyIn.length - found.begin),
                     snippet: found.name,
                 })
             )
@@ -1260,8 +1310,11 @@ function insertOperator(
     const begin = document.offsetAt(ctx.cursor.translate(0, -length))
     const idx = Token.findNearest(tokens, begin, 'right')
     const operand = tokens[idx].begin === begin ? tokens[idx - 1] : tokens[idx]
-    if (!operand || !OPERAND_END_KINDS.has(operand.kind)) {
-        return undefined // also if inside of a comment or string
+    if (!operand || !OPERAND_KINDS.has(operand.kind)) {
+        return undefined // also if inside of a comment
+    }
+    if (operand.isQuoted() && operand.end > begin) {
+        return undefined // inside of the literal
     }
     return Completion.newInstance({
         preview: md`Insert \`${operator}\`.`,
@@ -1285,6 +1338,25 @@ function isInCondition(tokens: readonly Token[], startIdx: number): boolean {
         }
     }
     return false
+}
+
+/** Applies the edit instead of typing the key, if there is one. */
+function replaceKey(
+    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
+    edit: CursorEdit | undefined,
+): Completion | undefined {
+    return (
+        edit &&
+        Completion.newInstance({
+            preview: md`
+Finish the code at the cursor.
+            `,
+            target: rangeBefore(ctx.cursor, ctx.keyIn.length),
+            snippet: '',
+            edit,
+            consumesKey: true,
+        })
+    )
 }
 
 /** Expands the function modifiers before the cursor, if functions can be declared there. */
