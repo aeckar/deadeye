@@ -92,7 +92,7 @@ export function finishItem(
     function isCallee(idx: number): boolean {
         return code.kindAt(idx) === 'BANG'
             ? code.isWord(idx - 1) && tokens[idx - 1].end === tokens[idx].begin // macro
-            : code.isOperandEnd(idx) || code.kindAt(idx) === 'SELF_TY' || code.angleDepth(idx) < 0
+            : code.isOperandEnd(idx) || code.angleDepth(idx) < 0
     }
 
     /** Returns true if these parentheses are part of a calculation, instead of a tuple. */

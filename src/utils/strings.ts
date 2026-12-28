@@ -56,6 +56,12 @@ export function hashCode(s: string): number {
     return hash >>> 0 // convert to unsigned 32-bit integer
 }
 
+/** Returns the whitespace at the beginning of the line that contains the offset. */
+export function indentAt(text: string, offset: number): string {
+    const begin = text.lastIndexOf('\n', offset - 1) + 1
+    return /[ \t]*/.exec(text.slice(begin, offset))![0]
+}
+
 /** Returns the string with regex special characters replaced as escapes. */
 export function escapeRegex(s: string): string {
     return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

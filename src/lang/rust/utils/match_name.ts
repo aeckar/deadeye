@@ -57,7 +57,8 @@ const NOT_CONST: readonly string[] = ['ASTERISK', 'OPEN_ANGLE', 'COMMA']
 /** Tokens that directly come before the name of a type being declared. */
 const TYPE_KEYWORDS: ReadonlySet<UnknownTokenKind> = new Set(['STRUCT', 'ENUM', 'UNION', 'TRAIT'])
 
-const WORD = /^\p{XID_Continue}+$/u
+/** A single name, keyword or number. */
+export const WORD = /^\p{XID_Continue}+$/u
 
 /** Keywords that may come directly after a name in valid code, so these are never part of one. */
 const AFTER_NAME: ReadonlySet<UnknownTokenKind> = new Set([

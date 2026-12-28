@@ -547,6 +547,7 @@ suite('Rust Completions', () => {
             ['fn f() { if a.len()iz| {} }', 'fn f() { if a.len() == 0 {} }'],
             ['fn f() { if countinz| {} }', 'fn f() { if count != 0 {} }'],
             ['fn f() { if a && b iz| }', 'fn f() { if a && b == 0 }'], // no block yet
+            ['fn f() { if "b" iz| {} }', 'fn f() { if "b" == 0 {} }'],
             ['fn f() { if a {} else if b iz| {} }', 'fn f() { if a {} else if b == 0 {} }'],
             ['fn f() { while a % 2 iz| {} }', 'fn f() { while a % 2 == 0 {} }'],
             ['fn f() { match a { b if b iz| => {} } }', 'fn f() { match a { b if b == 0 => {} } }'],

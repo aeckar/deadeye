@@ -4,8 +4,7 @@ import {
     extractFunctionAction,
     functionNameBefore,
 } from '@/lang/rust/utils/extract_function'
-import { extractRustTargetReversed } from '@/lang/rust/utils/extract_target'
-import { OPERAND_END_KINDS } from '@/lang/rust/utils/code_view'
+import { extractRustTargetReversed, OPERAND_KINDS } from '@/lang/rust/utils/extract_target'
 import { finishItem } from '@/lang/rust/utils/finish_item'
 import { finishStatement, skipSpace } from '@/lang/rust/utils/finish_statement'
 import { matchHeader } from '@/lang/rust/utils/match_header'
@@ -1311,8 +1310,11 @@ function insertOperator(
     const begin = document.offsetAt(ctx.cursor.translate(0, -length))
     const idx = Token.findNearest(tokens, begin, 'right')
     const operand = tokens[idx].begin === begin ? tokens[idx - 1] : tokens[idx]
-    if (!operand || !OPERAND_END_KINDS.has(operand.kind)) {
-        return undefined // also if inside of a comment or string
+    if (!operand || !OPERAND_KINDS.has(operand.kind)) {
+        return undefined // also if inside of a comment
+    }
+    if (operand.isQuoted() && operand.end > begin) {
+        return undefined // inside of the literal
     }
     return Completion.newInstance({
         preview: md`Insert \`${operator}\`.`,

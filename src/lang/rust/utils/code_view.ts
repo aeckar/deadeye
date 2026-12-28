@@ -6,43 +6,16 @@
 //! Without a `;` or `,` in between, a statement or item is assumed to end before the next line
 //! that is not indented any further.
 import rustScopes from '@/lang/rust/scopes'
-import rustLanguage from '@/lang/rust/syntax'
+import { OPERAND_KINDS, splitBrackets } from '@/lang/rust/utils/extract_target'
+import { WORD } from '@/lang/rust/utils/match_name'
 import { CompletionContext } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
 import { Token, UnknownTokenKind } from '@/schema/syntax'
 import Scope from '@/scope'
 import { INDENT_SIZE, TRIVIA } from '@/utils/constants'
+import { indentAt } from '@/utils/strings'
 
 type RustScopeKind = ScopeKind<typeof rustScopes>
-
-const OPEN_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
-    'OPEN_PAREN',
-    'OPEN_BRAC',
-    'OPEN_CURLY',
-    'OPEN_CLOSURE_PARAMS',
-])
-const CLOSE_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
-    'CLOSE_PAREN',
-    'CLOSE_BRAC',
-    'CLOSE_CURLY',
-    'CLOSE_CLOSURE_PARAMS',
-])
-
-/** Tokens that the left side of an operator may end with. */
-export const OPERAND_END_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
-    'ID',
-    'RAW_IDENT',
-    'META_ID',
-    'SELF',
-    'AWAIT',
-    'TRUE',
-    'FALSE',
-    'INTEGER',
-    'FLOAT',
-    'QMARK',
-    'CLOSE_PAREN',
-    'CLOSE_BRAC',
-])
 
 /** Operators that form a value, unlike assignments. */
 const OPERATOR_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
@@ -158,15 +131,19 @@ class CodeView {
 
     /** Returns true if this is a name, keyword or number. */
     isWord(idx: number): boolean {
-        return /^\p{XID_Continue}+$/u.test(this.textAt(idx))
+        return WORD.test(this.textAt(idx))
     }
 
+    /** Excludes angle brackets, which may be comparisons. */
     isOpen(idx: number): boolean {
-        return OPEN_KINDS.has(this.kindAt(idx) ?? 'UNKNOWN')
+        const tok = this.tokens[idx]
+        return tok !== undefined && tok.isOpenBracket() && !tok.isAngleBracket()
     }
 
+    /** Excludes angle brackets, which may be comparisons. */
     isClose(idx: number): boolean {
-        return CLOSE_KINDS.has(this.kindAt(idx) ?? 'UNKNOWN')
+        const tok = this.tokens[idx]
+        return tok !== undefined && tok.isCloseBracket() && !tok.isAngleBracket()
     }
 
     isComment(idx: number): boolean {
@@ -175,20 +152,10 @@ class CodeView {
 
     /** Returns the bracket that closes or opens the given one, or -1 if there is none. */
     matchOf(bracketIdx: number): number {
-        const step = this.isOpen(bracketIdx) ? 1 : -1
-        let depth = 0
-        for (let idx = bracketIdx; idx >= 0 && idx < this.tokens.length; idx += step) {
-            if (this.isOpen(idx)) {
-                depth += step
-            } else if (this.isClose(idx)) {
-                depth -= step
-            }
-            if (depth === 0) {
-                const [a, b] = [this.kindAt(bracketIdx)!, this.kindAt(idx)!]
-                return a.slice(a.indexOf('_')) === b.slice(b.indexOf('_')) ? idx : -1
-            }
-        }
-        return -1
+        const tok = this.tokens[bracketIdx]
+        return tok.isOpenBracket()
+            ? tok.findCloseBracket(this.tokens, bracketIdx + 1)
+            : tok.findOpenBracket(this.tokens, bracketIdx - 1)
     }
 
     /** Returns the nearest bracket that is still open before the token, or -1 if there is none. */
@@ -231,7 +198,7 @@ class CodeView {
     }
 
     isOperandEnd(idx: number): boolean {
-        return OPERAND_END_KINDS.has(this.kindAt(idx) ?? 'UNKNOWN')
+        return OPERAND_KINDS.has(this.kindAt(idx) ?? 'UNKNOWN')
     }
 
     /** Returns true if this is an operator with a value, including those before their operand. */
@@ -249,9 +216,9 @@ class CodeView {
         const tok = this.tokens[idx]
         const isSpaced = this.tokens[idx - 1]?.end !== tok.begin
         let depth = 0
-        for (const part of rustLanguage.split(tok) ?? [tok]) {
+        for (const part of splitBrackets(tok)) {
             const kind = part.kind as UnknownTokenKind
-            if (kind === 'TURBOFISH' || kind === 'OPEN_ANGLE') {
+            if (kind === 'OPEN_ANGLE') {
                 depth += isSpaced && this.isOperandEnd(idx - 1) ? 0 : 1
             } else if (kind === 'CLOSE_ANGLE' && !isSpaced) {
                 depth -= 1
@@ -262,8 +229,7 @@ class CodeView {
 
     /** Returns the whitespace at the beginning of the line. */
     indentAt(offset: number): string {
-        const begin = this.text.lastIndexOf('\n', offset - 1) + 1
-        return /[ \t]*/.exec(this.text.slice(begin, offset))![0]
+        return indentAt(this.text, offset)
     }
 
     /** Returns the indentation of a block inside of a line with the given one. */
