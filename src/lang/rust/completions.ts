@@ -1,4 +1,4 @@
-import rustScopes from '@/lang/rust/scopes'
+import { RustScopeKind } from '@/lang/rust/scopes'
 import {
     extractableRange,
     extractFunctionAction,
@@ -10,7 +10,6 @@ import { finishStatement, skipSpace } from '@/lang/rust/utils/finish_statement'
 import { matchHeader } from '@/lang/rust/utils/match_header'
 import { matchName, matchItemName, matchWords } from '@/lang/rust/utils/match_name'
 import { Completion, CompletionContext, CompletionRegistry, CursorEdit } from '@/schema/completions'
-import { ScopeKind } from '@/schema/scopes'
 import { KindSet, Token, UnknownTokenKind } from '@/schema/syntax'
 import Tape from '@/tape'
 import { isDigit } from '@/utils/char_type'
@@ -216,7 +215,7 @@ const CHAR_LITERAL_BEFORE = /(?<!\p{XID_Continue})b?'((?:\\.?)?[^'\\]*)$/u
 /** The contents of a character literal once nothing is missing from them. */
 const COMPLETE_CHAR = /^(?:[^\\\r\n]|\\(?:[^xu]|x..|u\{.{6}\}))$/u
 
-const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScopes>>(
+const rustCompletions = CompletionRegistry.newInstance<RustScopeKind>(
     {
         docs: md`
             Moves the cursor out of a character or byte character literal once it is complete.
@@ -1302,7 +1301,7 @@ Insert \`#[derive()]\`.
  * They may also be the end of a name, in which case the rest of it is the operand.
  */
 function insertOperator(
-    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
+    ctx: CompletionContext<RustScopeKind>,
     length: number,
     operator: string,
 ): Completion | undefined {
@@ -1342,7 +1341,7 @@ function isInCondition(tokens: readonly Token[], startIdx: number): boolean {
 
 /** Applies the edit instead of typing the key, if there is one. */
 function replaceKey(
-    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
+    ctx: CompletionContext<RustScopeKind>,
     edit: CursorEdit | undefined,
 ): Completion | undefined {
     return (
@@ -1360,9 +1359,7 @@ Finish the code at the cursor.
 }
 
 /** Expands the function modifiers before the cursor, if functions can be declared there. */
-function completeHeader(
-    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
-): Completion | undefined {
+function completeHeader(ctx: CompletionContext<RustScopeKind>): Completion | undefined {
     if (!ctx.isNearestScope(['impl', 'mod', 'trait']) && ctx.nearestScope) {
         return undefined
     }
@@ -1382,9 +1379,7 @@ function completeHeader(
  * Types the key within a character literal, and moves the cursor out of it if this completes it.
  * The braces of a unicode escape are also added.
  */
-function leaveCharLiteral(
-    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
-): Completion | undefined {
+function leaveCharLiteral(ctx: CompletionContext<RustScopeKind>): Completion | undefined {
     const left = ctx.left().rest()
     const key = /.$/su.exec(left)![0]
     const found = CHAR_LITERAL_BEFORE.exec(left.slice(0, -key.length))
@@ -1428,7 +1423,7 @@ function leaveCharLiteral(
 
 /** Replaces the whole word before the cursor with its snippet, if it has one. */
 function substituteWord(
-    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
+    ctx: CompletionContext<RustScopeKind>,
     pool: Readonly<Record<string, string>>,
 ): Completion | undefined {
     const { document, tokens } = ctx.docInfo

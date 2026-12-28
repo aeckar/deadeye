@@ -12,13 +12,12 @@
 //! Since `matchWords` accepts almost any words, its completion must be declared last. It also skips
 //! those in `prefixes.ts`, so that the name of a function to be extracted is left
 //! to `extract_function.ts`.
-import rustScopes from '@/lang/rust/scopes'
+import { RustScopeKind } from '@/lang/rust/scopes'
 import rustLanguage from '@/lang/rust/syntax'
 import { CODE_END } from '@/lang/rust/utils/extract_function'
 import { inferType } from '@/lang/rust/utils/infer_type'
 import { COMPLETION_PREFIXES } from '@/lang/rust/utils/prefixes'
 import { CompletionContext } from '@/schema/completions'
-import { ScopeKind } from '@/schema/scopes'
 import { KindSet, Token, UnknownTokenKind } from '@/schema/syntax'
 import { toPascalCase, toScreamCase, toSnakeCase } from '@/utils/char_type'
 import { ENDS_IN_SPACE } from '@/utils/constants'
@@ -119,9 +118,7 @@ export type NameMatch = {
  * - One or more words followed by `is`: `let my var is`
  * - A single word followed by a space, if this is a variable or constant: `let a `
  */
-export function matchName(
-    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
-): NameMatch | undefined {
+export function matchName(ctx: CompletionContext<RustScopeKind>): NameMatch | undefined {
     const left = ctx.left().rest()
     const found = WORDS.exec(left.trimEnd())
     if (!found) {
@@ -230,9 +227,7 @@ export type WordsMatch = {
  * Unlike {@link matchName}, the name may be used anywhere, instead of only where it is declared.
  * Since names are never next to each other in valid Rust, ordinary code is not matched.
  */
-export function matchWords(
-    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
-): WordsMatch | undefined {
+export function matchWords(ctx: CompletionContext<RustScopeKind>): WordsMatch | undefined {
     if (!ENDS_IN_SPACE.test(ctx.left().rest())) {
         return undefined
     }
@@ -249,7 +244,7 @@ export function matchWords(
  * @param endIdx The token after the last word.
  */
 export function joinWords(
-    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
+    ctx: CompletionContext<RustScopeKind>,
     endIdx: number,
 ): WordsMatch | undefined {
     if (/^\p{XID_Continue}/u.test(ctx.right().rest()) || ctx.inScope(['macroRules', 'procMacro'])) {

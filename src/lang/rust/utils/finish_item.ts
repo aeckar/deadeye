@@ -2,11 +2,10 @@
 //!
 //! Used by the completion for `,`. Finds the list using `code_view.ts`, and joins separate words
 //! before the cursor using `match_name.ts`.
-import rustScopes from '@/lang/rust/scopes'
+import { RustScopeKind } from '@/lang/rust/scopes'
 import CodeView from '@/lang/rust/utils/code_view'
 import { joinWords } from '@/lang/rust/utils/match_name'
 import { CompletionContext, CursorEdit } from '@/schema/completions'
-import { ScopeKind } from '@/schema/scopes'
 import EditBuilder from '@/utils/edits'
 
 /** Scopes whose curly brackets contain items, aside from imports. */
@@ -30,9 +29,7 @@ const LIST_SCOPES: ReadonlySet<string | undefined> = new Set([
  * The counterpart for `;` is `finishStatement` in `finish_statement.ts`. Unlike its rules, the
  * helpers here do not call each other across blocks, so they are nested functions, not a class.
  */
-export function finishItem(
-    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
-): CursorEdit | undefined {
+export function finishItem(ctx: CompletionContext<RustScopeKind>): CursorEdit | undefined {
     const code = CodeView.newInstance(ctx)
     const { text, tokens, cursor, nextIdx } = code
     if (code.isInText || ctx.inScope('macroRules')) {

@@ -12,9 +12,9 @@
  * - `macroArm` scope only opens directly inside an open `macroRules` scope
  */
 
-import rustScopes from '@/lang/rust/scopes'
+import rustScopes, { RustScopeKind } from '@/lang/rust/scopes'
 import rustLanguage from '@/lang/rust/syntax'
-import { ScopeKind, ScopeStream } from '@/schema/scopes'
+import { ScopeStream, UnknownScopeKind } from '@/schema/scopes'
 import Scope from '@/scope'
 import IntervalTreeService, { IntervalTree, itemsAt } from '@/services/interval_tree_service'
 import * as assert from 'assert'
@@ -24,7 +24,7 @@ suite('Rust Scope Stream', () => {
         await IntervalTreeService.start()
     })
 
-    async function parse(src: string): Promise<IntervalTree<Scope<ScopeKind<typeof rustScopes>>>> {
+    async function parse(src: string): Promise<IntervalTree<Scope<RustScopeKind>>> {
         return rustScopes.extractScopes(rustLanguage.tokenize(src))
     }
 
@@ -130,7 +130,7 @@ suite('Rust Scope Stream', () => {
     /** Returns the source text covered by every scope of the given kind, in order. */
     async function slices(src: string, kind: string): Promise<string[]> {
         const tree = await parse(src)
-        return (tree.values as Scope<string>[])
+        return (tree.values as Scope<UnknownScopeKind>[])
             .filter(s => s.kind === kind)
             .sort((a, b) => a.begin - b.begin)
             .map(s => src.slice(s.begin, s.end))
@@ -317,7 +317,10 @@ suite('Rust Scope Stream', () => {
             'fn f() { a(|b| { c }); }',
             'fn f() { a(|| c); }',
         ]) {
-            const inside = itemsAt(await parse(src), src.lastIndexOf('|')) as Scope<string>[]
+            const inside = itemsAt(
+                await parse(src),
+                src.lastIndexOf('|'),
+            ) as Scope<UnknownScopeKind>[]
             assert.strictEqual(inside.at(-1)?.kind, 'closureParams', src)
         }
     })
@@ -520,7 +523,9 @@ suite('Rust Scope Stream', () => {
 
     test('attribute does not contain any other scope', async () => {
         const attr = 'a(type = "e", unsafe(b), if c!(d) { fn e() { } }, [f])'
-        const kinds = ((await parse(`#[${attr}]`)).values as Scope<string>[]).map(s => s.kind)
+        const kinds = ((await parse(`#[${attr}]`)).values as Scope<UnknownScopeKind>[]).map(
+            s => s.kind,
+        )
         assert.deepStrictEqual(kinds, ['procMacro'])
         assert.deepStrictEqual(await slices(`#[${attr}]`, 'procMacro'), [attr])
     })
@@ -733,7 +738,7 @@ suite('Rust Scope Stream', () => {
         // At the top level (no macro), `=>` should not create a macroArm scope
         const src = 'let x = 1 => 2;' // not inside a macro
         const tree = await parse(src)
-        const allScopes = tree.values as Scope<string>[]
+        const allScopes = tree.values as Scope<UnknownScopeKind>[]
         assert.ok(
             !allScopes.find(s => s.kind === 'macroArm'),
             'macroArm must not appear outside macro',
@@ -747,7 +752,7 @@ suite('Rust Scope Stream', () => {
     test('unclosed fn scope (missing close curly) extends to the last token', async () => {
         const src = 'fn foo() { let x = 1;' // no closing `}`
         const tree = await parse(src)
-        const allScopes = tree.values as Scope<string>[]
+        const allScopes = tree.values as Scope<UnknownScopeKind>[]
         const scope = allScopes.find(s => s.kind === 'fn')
         assert.ok(scope, 'incomplete fn scope should appear in tree')
         assert.strictEqual(scope.begin, src.indexOf('{') + 1)
@@ -757,7 +762,7 @@ suite('Rust Scope Stream', () => {
     test('unclosed struct scope (missing close curly) extends to the last token', async () => {
         const src = 'struct Foo { x: u32,' // no closing `}`
         const tree = await parse(src)
-        const allScopes = tree.values as Scope<string>[]
+        const allScopes = tree.values as Scope<UnknownScopeKind>[]
         const scope = allScopes.find(s => s.kind === 'struct')
         assert.ok(scope, 'incomplete struct scope should appear in tree')
         assert.strictEqual(scope.begin, src.indexOf('{') + 1)
@@ -771,7 +776,7 @@ suite('Rust Scope Stream', () => {
     test('fn scope markerPos points to the fn keyword', async () => {
         const src = 'fn foo() { }'
         const tree = await parse(src)
-        const allScopes = tree.values as Scope<string>[]
+        const allScopes = tree.values as Scope<UnknownScopeKind>[]
         const fnScope = allScopes.find(s => s.kind === 'fn')
         assert.ok(fnScope)
         assert.strictEqual(fnScope!.markerPos, src.indexOf('fn'))
@@ -784,7 +789,7 @@ suite('Rust Scope Stream', () => {
     test('two consecutive fn scopes both appear in the tree', async () => {
         const src = 'fn a() { } fn b() { }'
         const tree = await parse(src)
-        const allScopes = tree.values as Scope<string>[]
+        const allScopes = tree.values as Scope<UnknownScopeKind>[]
         const fnScopes = allScopes.filter(s => s.kind === 'fn')
         assert.strictEqual(fnScopes.length, 2, 'two fn scopes expected')
     })

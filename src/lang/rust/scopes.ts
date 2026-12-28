@@ -11,6 +11,7 @@ import {
     noneOpen,
     noneParent,
     nonePrimed,
+    ScopeKind,
     ScopePredicate,
     ScopeRegistry,
 } from '@/schema/scopes'
@@ -359,5 +360,8 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         opaque: true,
     },
 })
+
+/** The names of the scopes declared for Rust. */
+export type RustScopeKind = ScopeKind<typeof rustScopes>
 
 export default rustScopes

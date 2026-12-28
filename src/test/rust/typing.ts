@@ -5,6 +5,7 @@ import rustScopes from '@/lang/rust/scopes'
 import rustLanguage from '@/lang/rust/syntax'
 import LanguageInfo from '@/language_info'
 import { Completion, CompletionContext, CursorEdit } from '@/schema/completions'
+import { Trigger } from '@/utils/char_type'
 import * as assert from 'assert'
 import { EndOfLine, Position, TextDocument } from 'vscode'
 
@@ -30,7 +31,7 @@ export function documentOf(content: string, eol: EndOfLine = EndOfLine.LF): Text
     } as unknown as TextDocument
 }
 
-export type Match = { readonly completion: Completion; readonly trigger: string }
+export type Match = { readonly completion: Completion; readonly trigger: Trigger }
 
 /** Returns the first match, and the trigger that applies it, once `key` is typed at the offset. */
 export function match(document: TextDocument, key: string, offset: number): Match | undefined {

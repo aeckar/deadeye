@@ -5,17 +5,14 @@
 //!
 //! Without a `;` or `,` in between, a statement or item is assumed to end before the next line
 //! that is not indented any further.
-import rustScopes from '@/lang/rust/scopes'
+import { RustScopeKind } from '@/lang/rust/scopes'
 import { OPERAND_KINDS, splitBrackets } from '@/lang/rust/utils/extract_target'
 import { WORD } from '@/lang/rust/utils/match_name'
 import { CompletionContext } from '@/schema/completions'
-import { ScopeKind } from '@/schema/scopes'
 import { KindSet, Token, UnknownTokenKind } from '@/schema/syntax'
 import Scope from '@/scope'
 import { INDENT_SIZE, TRIVIA } from '@/utils/constants'
 import { indentAt } from '@/utils/strings'
-
-type RustScopeKind = ScopeKind<typeof rustScopes>
 
 /** Operators that form a value, unlike assignments. */
 const OPERATOR_KINDS: KindSet = new Set([

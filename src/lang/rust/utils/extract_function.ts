@@ -8,9 +8,8 @@
 //!
 //! The `x` is declared in `prefixes.ts`, so that `match_name.ts` does not combine it with the name.
 import { EXTRACT_PREFIX } from '@/lang/rust/utils/prefixes'
-import rustScopes from '@/lang/rust/scopes'
+import { RustScopeKind } from '@/lang/rust/scopes'
 import { CompletionActionConfig, CompletionContext, CursorEdit } from '@/schema/completions'
-import { ScopeKind } from '@/schema/scopes'
 import { Token } from '@/schema/syntax'
 import Tape from '@/tape'
 import { toSnakeCase } from '@/utils/char_type'
@@ -108,7 +107,7 @@ export function functionNameBefore(
  * Returns `undefined` if this is not a complete expression or list of statements.
  */
 export function extractableRange(
-    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
+    ctx: CompletionContext<RustScopeKind>,
     end: number,
 ): Range | undefined {
     const scope = ctx.nearestScope

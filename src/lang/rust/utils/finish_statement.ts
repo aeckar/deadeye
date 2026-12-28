@@ -11,11 +11,10 @@
 //!
 //! Symbols that are added for the next part are removed again if it is left empty. This way, `;`
 //! can be typed repeatedly without keeping track of the last key.
-import rustScopes from '@/lang/rust/scopes'
+import { RustScopeKind } from '@/lang/rust/scopes'
 import CodeView, { Statement } from '@/lang/rust/utils/code_view'
 import { joinWords } from '@/lang/rust/utils/match_name'
 import { CompletionContext, CursorEdit } from '@/schema/completions'
-import { ScopeKind } from '@/schema/scopes'
 import { KindSet, Token } from '@/schema/syntax'
 import EditBuilder from '@/utils/edits'
 
@@ -108,9 +107,7 @@ type Purpose = 'effect' | 'call' | 'value'
  *
  * The counterpart for `,` is `finishItem` in `finish_item.ts`.
  */
-export function finishStatement(
-    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
-): CursorEdit | undefined {
+export function finishStatement(ctx: CompletionContext<RustScopeKind>): CursorEdit | undefined {
     const code = CodeView.newInstance(ctx)
     if (code.isInText || ctx.inScope('macroRules')) {
         return undefined
@@ -130,9 +127,7 @@ export function finishStatement(
  * Called by the same completion as {@link finishStatement}, since that is what adds the space after
  * `;` in an array, `->`, `=>` and `in`.
  */
-export function skipSpace(
-    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
-): CursorEdit | undefined {
+export function skipSpace(ctx: CompletionContext<RustScopeKind>): CursorEdit | undefined {
     if (!ctx.left().rest().endsWith('  ')) {
         return undefined
     }

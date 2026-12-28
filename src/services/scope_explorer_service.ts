@@ -1,4 +1,5 @@
 import DocumentInfo from '@/document_info'
+import { UnknownScopeKind } from '@/schema/scopes'
 import Scope from '@/scope'
 import DocumentInfoService from '@/services/document_info_service'
 import { ExplorerDataProvider, registerExplorer } from '@/utils/explorer'
@@ -22,7 +23,7 @@ class ScopeTreeItem extends TreeItem {
     readonly children: ScopeTreeItem[] = []
 
     private constructor(
-        readonly scope: Scope<string>,
+        readonly scope: Scope<UnknownScopeKind>,
         readonly parent: ScopeTreeItem | undefined,
         docInfo: DocumentInfo<string>,
     ) {
@@ -39,7 +40,7 @@ class ScopeTreeItem extends TreeItem {
     }
 
     static newInstance(
-        scope: Scope<string>,
+        scope: Scope<UnknownScopeKind>,
         parent: ScopeTreeItem | undefined,
         docInfo: DocumentInfo<string>,
     ): ScopeTreeItem {
