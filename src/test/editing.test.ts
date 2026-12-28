@@ -88,6 +88,8 @@ suite('Editing', () => {
             ['fn f() { foo| }', 'fn f() { fo| }'],
             ['macro_rules! a { ($foo|) => {} }', 'macro_rules! a { ($fo|) => {} }'],
             ['fn f() { a(b, c)|; }', 'fn f() { a|; }'],
+            ['fn f() { a((|b < c), d); }', 'fn f() { a(|, d); }'],
+            ['fn f() { a((b < c)|, d); }', 'fn f() { a(|, d); }'],
             ['let a = 123|;', 'let a = |;'],
         ]) {
             assert.strictEqual(await press(src, 'deleteLeft'), expected)
