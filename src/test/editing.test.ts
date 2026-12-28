@@ -359,6 +359,40 @@ suite('Editing', () => {
         }
     })
 
+    test('code is finished by `;` and `,`', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        for (const [src, keys, expected] of [
+            // a file with a single line has no line separator to infer from its text
+            ['|', 'fn my name;a: u8;u8;', 'fn my_name(a: u8) -> u8 {\n    |\n}'],
+            ['|', 'struct my type;enum b;C,', 'struct MyType;\nenum B {\n    C,|\n}'],
+            [
+                'fn f() -> u8 {\n    |\n}\n\nfn g() {}',
+                'let a  foo(b;a + 1;',
+                'fn f() -> u8 {\n    let a = foo(b);\n    a + 1\n}\n\n|\n\nfn g() {}',
+            ],
+            ['fn f() {\n    |\n}', 'let a = [0; 4;;', 'fn f() {\n    let a = [0; 4];\n}\n\n|'],
+            ['fn f() { a.b(c| + d, e) }', ',', 'fn f() { a.b(c + d,|, e) }'],
+            ['fn f() { let a = "b|"; }', ';,', 'fn f() { let a = "b;,|"; }'],
+        ]) {
+            assert.strictEqual(await typeAtOnce(src, keys), expected, keys)
+        }
+    })
+
+    test('finishing code is undone at once, even in several places', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        const editor = await open('fn f() {\n    let my var|: = 1\n}')
+        await commands.executeCommand('type', { text: ';' })
+        await settle()
+        assert.strictEqual(read(editor), 'fn f() {\n    let my_var = 1;\n    |\n}')
+        await commands.executeCommand('undo')
+        await settle()
+        assert.strictEqual(read(editor), 'fn f() {\n    let my var|: = 1\n}')
+    })
+
     test('attributes keep the indentation of the line', async function () {
         if (!canType) {
             this.skip()

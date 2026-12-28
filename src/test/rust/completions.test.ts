@@ -1,57 +1,6 @@
-import rustLanguage from '@/lang/rust/syntax'
-import rustCompletions from '@/lang/rust/completions'
-import rustScopes from '@/lang/rust/scopes'
-import DocumentInfo from '@/document_info'
-import LanguageInfo from '@/language_info'
-import { Completion, CompletionContext } from '@/schema/completions'
+import { documentOf, match } from '@/test/rust/typing'
 import IntervalTreeService from '@/services/interval_tree_service'
 import * as assert from 'assert'
-import { Position, TextDocument } from 'vscode'
-
-const langInfo = LanguageInfo.newInstance(rustCompletions, rustLanguage, rustScopes)
-
-/** Returns a document that is never opened, since doing so for every keystroke is slow. */
-function documentOf(content: string): TextDocument {
-    const lines = content.split('\n')
-    return {
-        version: 1,
-        fileName: 'test.rs',
-        getText: () => content,
-        lineAt: (line: number) => ({ text: lines[line] }),
-        offsetAt: ({ line, character }: Position) =>
-            lines.slice(0, line).join('\n').length +
-            (line === 0 ? 0 : 1) +
-            Math.min(character, lines[line].length),
-        positionAt(offset: number): Position {
-            const before = content.slice(0, offset).split('\n')
-            return new Position(before.length - 1, before.at(-1)!.length)
-        },
-    } as unknown as TextDocument
-}
-
-type Match = { readonly completion: Completion; readonly trigger: string }
-
-/** Returns the first match, and the trigger that applies it, once `key` is typed at the offset. */
-function match(document: TextDocument, key: string, offset: number): Match | undefined {
-    const active = document.positionAt(offset)
-    const cursor = new Position(active.line, active.character + key.length)
-    const ctx = CompletionContext.newInstance(
-        document,
-        key,
-        cursor,
-        DocumentInfo.newInstance(document, langInfo),
-    )
-    for (const [trigger, families] of rustCompletions) {
-        for (const family of families) {
-            ctx.resetLine()
-            const completion = family.resolver(ctx)
-            if (completion) {
-                return { completion, trigger }
-            }
-        }
-    }
-    return undefined
-}
 
 /** Returns the text after the character before `|` is typed and the completion is applied. */
 function complete(marked: string): string | undefined {
@@ -225,6 +174,9 @@ suite('Rust Completions', () => {
             'const MAX: u8 = 3;',
         ].join('\n')
         for (let offset = 0; offset < code.length; ++offset) {
+            if (code[offset] === ';') {
+                continue // always finishes the code before it
+            }
             const document = documentOf(code.slice(0, offset))
             const found = match(document, code[offset], offset)
             const applied = found?.trigger === '' || found?.trigger === (code[offset + 1] ?? '')
@@ -283,6 +235,12 @@ suite('Rust Completions', () => {
             ['fn f() { let my var |: u8 = 2; }', 'fn f() { let my_var: u8 = 2; }'],
             ['pub const max size |', 'pub const MAX_SIZE: ${1:usize}'],
             ['static mut a b |', 'static mut A_B: '],
+            ['fn f() { let a | }', 'fn f() { let a =  }'],
+            ['fn f() { let mut a | }', 'fn f() { let mut a =  }'],
+            ['fn f() { let _ | }', 'fn f() { let _ =  }'],
+            ['fn f() { if let Foo | }', 'fn f() { if let Foo =  }'],
+            ['fn f() { let a | = 2; }', 'fn f() { let a = 2; }'],
+            ['const size |', 'const SIZE: ${1:usize}'],
             ['fn f(first name |) {}', 'fn f(first_name: ) {}'],
             ['fn f(a: u8, mut is ok |) {}', 'fn f(a: u8, mut is_ok: ${1:bool}) {}'],
             ['struct A {\n    pub(crate) a b |\n}', 'struct A {\n    pub(crate) a_b: \n}'],
@@ -394,9 +352,10 @@ suite('Rust Completions', () => {
     test('words that are not a name are ignored', () => {
         check(
             [
-                'fn f() { let x | }',
                 'fn f() { let is| }',
-                'fn f() { let mut x | }',
+                'fn f() { let mut | }',
+                'fn f() { let 2 | }',
+                'fn f(a |) {}',
                 'fn f() { let 2 b | }',
                 'fn f() { // let a b |\n }',
                 'pub const unsafe fn |',
@@ -469,10 +428,7 @@ suite('Rust Completions', () => {
             ['fn f() {\n    if a {\n    } else {\n        elif|\n    }\n}', undefined],
             ['fn f() {\n    if a {\n        elif|\n        b();\n    }\n}', undefined],
             ['fn f() { if a { elif| } }', undefined],
-            [
-                'if a {\n} else if b {\n    elif|\n}',
-                'if a {\n} else if b {\n} else if $1 {\n\t$0\n}',
-            ],
+            ['if a {\n} else if b {\n    elif|\n}', 'if a {\n} else if b {\n} else if $1 {\n\t$0\n}'],
         ])
     })
 
