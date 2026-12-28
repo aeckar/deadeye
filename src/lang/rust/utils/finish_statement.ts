@@ -16,11 +16,8 @@ import CodeView, { Statement } from '@/lang/rust/utils/code_view'
 import { joinWords } from '@/lang/rust/utils/match_name'
 import { CompletionContext, CursorEdit } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
-import { Token, UnknownTokenKind } from '@/schema/syntax'
+import { KindSet, Token } from '@/schema/syntax'
 import EditBuilder from '@/utils/edits'
-
-/** A set of token kinds, used to group those that are treated the same way. */
-type KindSet = ReadonlySet<UnknownTokenKind>
 
 /** Declarations that end with a block, aside from functions. */
 const ITEM_KINDS: KindSet = new Set([

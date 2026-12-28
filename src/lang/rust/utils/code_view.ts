@@ -10,7 +10,7 @@ import { OPERAND_KINDS, splitBrackets } from '@/lang/rust/utils/extract_target'
 import { WORD } from '@/lang/rust/utils/match_name'
 import { CompletionContext } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
-import { Token, UnknownTokenKind } from '@/schema/syntax'
+import { KindSet, Token, UnknownTokenKind } from '@/schema/syntax'
 import Scope from '@/scope'
 import { INDENT_SIZE, TRIVIA } from '@/utils/constants'
 import { indentAt } from '@/utils/strings'
@@ -18,7 +18,7 @@ import { indentAt } from '@/utils/strings'
 type RustScopeKind = ScopeKind<typeof rustScopes>
 
 /** Operators that form a value, unlike assignments. */
-const OPERATOR_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
+const OPERATOR_KINDS: KindSet = new Set([
     'PLUS',
     'MINUS',
     'ASTERISK',
@@ -43,12 +43,7 @@ const OPERATOR_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
 ])
 
 /** Tokens that continue the previous line, even if not indented. */
-const CONTINUED_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
-    'OPEN_CURLY',
-    'DOT',
-    'ELSE',
-    'WHERE',
-])
+const CONTINUED_KINDS: KindSet = new Set(['OPEN_CURLY', 'DOT', 'ELSE', 'WHERE'])
 
 /** Scopes whose curly brackets are part of an expression, instead of containing statements. */
 const GROUP_SCOPES: ReadonlySet<string | undefined> = new Set([

@@ -64,6 +64,9 @@ export type TokenKind = Uppercase<string> & { __brand: 'TokenName' }
  */
 export type UnknownTokenKind = Uppercase<string>
 
+/** A set of token kinds, used to group those that are treated the same way. */
+export type KindSet = ReadonlySet<UnknownTokenKind>
+
 /**
  * A token, implemented as a node in a linked list (token stream).
  *

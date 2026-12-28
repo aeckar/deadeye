@@ -11,7 +11,7 @@ import { matchHeader } from '@/lang/rust/utils/match_header'
 import { matchName, matchItemName, matchWords } from '@/lang/rust/utils/match_name'
 import { Completion, CompletionContext, CompletionRegistry, CursorEdit } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
-import { Token, UnknownTokenKind } from '@/schema/syntax'
+import { KindSet, Token, UnknownTokenKind } from '@/schema/syntax'
 import Tape from '@/tape'
 import { isDigit } from '@/utils/char_type'
 import { ENDS_IN_SPACE } from '@/utils/constants'
@@ -157,7 +157,7 @@ const TYPE_SCOPES = [
 ] as const
 
 /** Tokens that a complete type may end with. */
-const TYPE_END_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
+const TYPE_END_KINDS: KindSet = new Set([
     'ID',
     'RAW_IDENT',
     'META_ID',

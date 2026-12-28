@@ -19,7 +19,7 @@ import { inferType } from '@/lang/rust/utils/infer_type'
 import { COMPLETION_PREFIXES } from '@/lang/rust/utils/prefixes'
 import { CompletionContext } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
-import { Token, UnknownTokenKind } from '@/schema/syntax'
+import { KindSet, Token, UnknownTokenKind } from '@/schema/syntax'
 import { toPascalCase, toScreamCase, toSnakeCase } from '@/utils/char_type'
 import { ENDS_IN_SPACE } from '@/utils/constants'
 
@@ -55,23 +55,16 @@ const FIELD_BEGIN: readonly string[] = [
 const NOT_CONST: readonly string[] = ['ASTERISK', 'OPEN_ANGLE', 'COMMA']
 
 /** Tokens that directly come before the name of a type being declared. */
-const TYPE_KEYWORDS: ReadonlySet<UnknownTokenKind> = new Set(['STRUCT', 'ENUM', 'UNION', 'TRAIT'])
+const TYPE_KEYWORDS: KindSet = new Set(['STRUCT', 'ENUM', 'UNION', 'TRAIT'])
 
 /** A single name, keyword or number. */
 export const WORD = /^\p{XID_Continue}+$/u
 
 /** Keywords that may come directly after a name in valid code, so these are never part of one. */
-const AFTER_NAME: ReadonlySet<UnknownTokenKind> = new Set([
-    'AS',
-    'IN',
-    'IF',
-    'ELSE',
-    'FOR',
-    'WHERE',
-])
+const AFTER_NAME: KindSet = new Set(['AS', 'IN', 'IF', 'ELSE', 'FOR', 'WHERE'])
 
 /** Tokens that the name of a type may directly follow, regardless of the scope. */
-const TYPE_BEGIN: ReadonlySet<UnknownTokenKind> = new Set([
+const TYPE_BEGIN: KindSet = new Set([
     'STRUCT',
     'ENUM',
     'UNION',

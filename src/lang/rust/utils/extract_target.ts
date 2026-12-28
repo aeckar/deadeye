@@ -6,10 +6,10 @@
 //!
 //! `code_view.ts` also uses this to tell apart operators and brackets.
 import rustLanguage from '@/lang/rust/syntax'
-import { Token, TokenKind, UnknownTokenKind } from '@/schema/syntax'
+import { KindSet, Token, TokenKind } from '@/schema/syntax'
 
 /** Separators, block openers, and keywords before expressions. */
-const STOP_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
+const STOP_KINDS: KindSet = new Set([
     'EQUALS',
     'COMMA',
     'COLON',
@@ -27,7 +27,7 @@ const STOP_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
 ])
 
 /** Operators that are part of the target as a prefix (`&a`), but not between operands (`a & b`). */
-const SIGIL_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
+const SIGIL_KINDS: KindSet = new Set([
     'AND',
     'AND_AND', // `&&T`
     'ASTERISK',
@@ -36,7 +36,7 @@ const SIGIL_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
 ])
 
 /** Tokens that may end an operand. */
-export const OPERAND_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
+export const OPERAND_KINDS: KindSet = new Set([
     'ID',
     'META_ID',
     'RAW_IDENT',

@@ -2,7 +2,7 @@
 //!
 //! Unlike `scope_utils.ts`, contains logic for scope analysis.
 import log from '@/logger'
-import { Syntax, Tag, Token, UnknownTokenKind } from '@/schema/syntax'
+import { KindSet, Syntax, Tag, Token, UnknownTokenKind } from '@/schema/syntax'
 import Scope from '@/scope'
 import IntervalTreeService, { IntervalTree } from '@/services/interval_tree_service'
 import { entries } from '@/utils/collections'
@@ -424,7 +424,7 @@ export class ScopeRegistry<ScopeKind extends string> {
  *
  * Angle brackets are excluded, as they may also be comparison operators.
  */
-const NESTING_KINDS: ReadonlySet<UnknownTokenKind> = new Set([...PARENS, ...BRACS, ...CURLIES])
+const NESTING_KINDS: KindSet = new Set([...PARENS, ...BRACS, ...CURLIES])
 
 /** A scope in the `unclosed` stack of {@link ScopeStream} */
 export class UnclosedScope<ScopeKind extends string> {
