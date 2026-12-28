@@ -531,6 +531,80 @@ suite('Rust Completions', () => {
         ])
     })
 
+    test('operators are inserted after an operand', () => {
+        for (const [form, operator] of [
+            ['za', '+'],
+            ['zs', '-'],
+            ['zd', '/'],
+            ['zm', '*'],
+            ['zr', '%'],
+            ['zx', '^'],
+            ['zu', '|'],
+            ['zi', '&'],
+            ['|u', '||'],
+            ['&i', '&&'],
+        ]) {
+            // the cursor is marked by the last `|` in the source
+            const src = `fn f() { let c = a ${form}`
+            const document = documentOf(src.slice(0, -1) + '; }')
+            const found = match(document, form[1], src.length - 1)
+            assert.strictEqual(found?.completion.snippet, operator, form)
+            assert.strictEqual(found.completion.target.start.character, src.length - 2, form)
+        }
+        check([
+            ['fn f() { g(a.b() za|); }', 'fn f() { g(a.b() +); }'],
+            ['fn f() { a[0]zs| }', 'fn f() { a[0] - }'],
+            ['fn f() { countza| }', 'fn f() { count + }'],
+            ['fn f() { 10zm| }', 'fn f() { 10 * }'],
+            ['fn f() { a? zd| }', 'fn f() { a? / }'],
+            ['fn f() { if a zi| {} }', 'fn f() { if a & {} }'],
+            ['fn f() { if let Some(b) = a zi| {} }', 'fn f() { if let Some(b) = a & {} }'],
+            ['fn f() { while a zx| {} }', 'fn f() { while a ^ {} }'],
+            ['fn f() { match a { b => c zr|, } }', 'fn f() { match a { b => c %, } }'],
+            ['fn f() { println!("{}", a za|); }', 'fn f() { println!("{}", a +); }'],
+            ['fn f() { let a = B { c: d za| }; }', 'fn f() { let a = B { c: d + }; }'],
+            ['const A: u8 = B za|;', 'const A: u8 = B +;'],
+            // no operand
+            ['fn f() { let a = zi| }', undefined],
+            ['fn f() { a.zi| }', undefined], // `zip`
+            ['fn f() { g(&i|) }', undefined],
+            ['fn f() { a && &i| }', undefined],
+            ['fn f() { a &&i| }', undefined],
+            ['fn f() { return &i| }', undefined],
+            // not an expression
+            ['fn f() { "a za|" }', undefined],
+            ['fn f() { // a za|\n}', undefined],
+            ['fn f() { let pizza|; }', undefined],
+            ['fn f(pizza|: u8) {}', undefined],
+            ['struct A { pizza|: u8 }', undefined],
+            ['use a::pizza|;', undefined],
+            ['fn pizza|', undefined],
+        ])
+    })
+
+    test('conditions are compared with zero or negative one', () => {
+        check([
+            ['fn f() { if a iz| {} }', 'fn f() { if a == 0 {} }'],
+            ['fn f() { if a inz| {} }', 'fn f() { if a != 0 {} }'],
+            ['fn f() { if a ino| {} }', 'fn f() { if a == -1 {} }'],
+            ['fn f() { if a inno| {} }', 'fn f() { if a != -1 {} }'],
+            ['fn f() { if a.len()iz| {} }', 'fn f() { if a.len() == 0 {} }'],
+            ['fn f() { if countinz| {} }', 'fn f() { if count != 0 {} }'],
+            ['fn f() { if a && b iz| }', 'fn f() { if a && b == 0 }'], // no block yet
+            ['fn f() { if a {} else if b iz| {} }', 'fn f() { if a {} else if b == 0 {} }'],
+            ['fn f() { while a % 2 iz| {} }', 'fn f() { while a % 2 == 0 {} }'],
+            ['fn f() { match a { b if b iz| => {} } }', 'fn f() { match a { b if b == 0 => {} } }'],
+            ['fn f() { if siz| {} }', undefined], // `size`
+            ['fn f() { if a as usiz| {} }', undefined],
+            ['fn f() { if iz| {} }', undefined],
+            ['fn f() { if a.iz| {} }', undefined],
+            ['fn f() { if "a iz|" {} }', undefined],
+            ['fn f() { if a { b iz| } }', undefined],
+            ['fn f() { match a { b if c => d iz|, } }', undefined],
+            ['fn f() { let a = b iz|; }', undefined],
+        ])
+    })
+
     test('items are declared at the top level', () => {
         check([
             ['i|', 'impl '],

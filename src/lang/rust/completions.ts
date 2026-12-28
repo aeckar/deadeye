@@ -26,14 +26,6 @@ import { Range } from 'vscode'
 // language idea: imports with clashing names is ok as long as signature is different
 // language idea over ts/s: unique keys :)
 
-//todo do not format!
-const builtins = /str|bool|char|[ui](?:8|16|32|64|128|size)|f(?:32|64)/g
-
-// .inz = is not zero
-// .iz = is zero
-// .ino = is negative one
-// .inno = is not negative one
-
 // Elements with no identation from start of line need not have their scope checked,
 // as we can assume they are top-level
 
@@ -174,6 +166,64 @@ const TYPE_END_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
     'SHR',
 ])
 
+/** Scopes that an expression can be written directly inside of. */
+const EXPR_SCOPES = [
+    'fn',
+    'closure',
+    'assignment',
+    'structAssignment',
+    'conditional',
+    'else',
+    'loop',
+    'whileLoop',
+    'forLoop',
+    'match',
+    'matchArm',
+    'asyncBlock',
+    'constBlock',
+    'unsafeBlock',
+    'declMacro',
+    'macroArm',
+] as const
+
+/** Tokens that the left side of an operator may end with. */
+const OPERAND_END_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
+    'ID',
+    'RAW_IDENT',
+    'META_ID',
+    'SELF',
+    'AWAIT',
+    'TRUE',
+    'FALSE',
+    'INTEGER',
+    'FLOAT',
+    'QMARK',
+    'CLOSE_PAREN',
+    'CLOSE_BRAC',
+])
+
+/** Every form is two characters long, so that a single lookup is enough. */
+const OPERATORS: Readonly<Record<string, string>> = {
+    za: '+',
+    zs: '-',
+    zd: '/',
+    zm: '*',
+    zr: '%',
+    zx: '^',
+    zu: '|',
+    zi: '&',
+    '|u': '||', // `zuu`, since `zu` was already replaced
+    '&i': '&&', // `zii`
+}
+
+/** Every form contains a single `i`, which it begins with. */
+const COMPARISONS: Readonly<Record<string, string>> = {
+    iz: '== 0',
+    inz: '!= 0',
+    ino: '== -1',
+    inno: '!= -1',
+}
+
 /** A character or byte character literal up to the cursor, capturing what is between the quotes. */
 const CHAR_LITERAL_BEFORE = /(?<!\p{XID_Continue})b?'((?:\\.?)?[^'\\]*)$/u
 
@@ -306,6 +356,83 @@ Insert \`=\`.
                 target: rangeBefore(ctx.cursor, 'is'.length),
                 snippet: prev.end === begin ? ' = ' : '= ',
             })
+        },
+    },
+    {
+        docs: md`
+            Inserts an operator.
+
+            \`a za\` → \`a +\`
+
+            | Shorthand | Expansion |
+            | :-------- | :-------- |
+            | za        | \`+\`       |
+            | zs        | \`-\`       |
+            | zd        | \`/\`       |
+            | zm        | \`*\`       |
+            | zr        | \`%\`       |
+            | zx        | \`^\`       |
+            | zu        | \`\\       | \`   |
+            | zi        | \`&\`       |
+            | zuu       | \`\\       | \\  | \`   |
+            | zii       | \`&&\`      |
+
+            Applied immediately. The last two add to the operator that is already there.
+
+            **Constraints:**
+
+            - After a name, number, \`?\` or closing bracket, which it may touch
+            - Nearest scope contains expressions
+
+            Names such as \`pizza\` and \`unzip\` are also replaced, but are too rare in real code
+            to matter. Undo to restore them.
+        `,
+        minLookbehind: 'za'.length,
+        trigger: '',
+        resolver(ctx) {
+            const operator = OPERATORS[ctx.left().rest().slice(-2)]
+            if (operator === undefined || !ctx.isNearestScope(EXPR_SCOPES)) {
+                return undefined
+            }
+            return insertOperator(ctx, 2, operator)
+        },
+    },
+    {
+        docs: md`
+            Compares with zero or negative one.
+
+            \`if a iz\` → \`if a == 0\`
+
+            | Shorthand | Mnemonic                                        | Expansion |
+            | :-------- | :---------------------------------------------- | :-------- |
+            | iz        | <u>i</u>s <u>z</u>ero                           | \`== 0\`    |
+            | inz       | <u>i</u>s <u>n</u>ot <u>z</u>ero                | \`!= 0\`    |
+            | ino       | <u>i</u>s <u>n</u>egative <u>o</u>ne            | \`== -1\`   |
+            | inno      | <u>i</u>s <u>n</u>ot <u>n</u>egative <u>o</u>ne | \`!= -1\`   |
+
+            Applied immediately.
+
+            **Constraints:**
+
+            - In the condition of an \`if\` or \`while\`, including match guards
+            - After a name, number, \`?\` or closing bracket, which it may touch
+            - For \`iz\`, not directly after a name, so that \`size\` and \`quiz\` can be typed
+        `,
+        minLookbehind: 'iz'.length,
+        trigger: '',
+        resolver(ctx) {
+            const left = ctx.left().rest()
+            const form = left.slice(left.lastIndexOf('i'))
+            if (!Object.hasOwn(COMPARISONS, form)) {
+                return undefined
+            }
+            const { document, tokens } = ctx.docInfo
+            const begin = document.offsetAt(ctx.cursor.translate(0, -form.length))
+            const idx = Token.findNearest(tokens, begin, 'right')
+            if ((form === 'iz' && tokens[idx].begin !== begin) || !isInCondition(tokens, idx)) {
+                return undefined
+            }
+            return insertOperator(ctx, form.length, COMPARISONS[form])
         },
     },
     {
@@ -1118,6 +1245,47 @@ Insert \`#[derive()]\`.
         },
     },
 )
+
+/**
+ * Replaces the characters before the cursor with an operator, if there is an operand before them.
+ *
+ * They may also be the end of a name, in which case the rest of it is the operand.
+ */
+function insertOperator(
+    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
+    length: number,
+    operator: string,
+): Completion | undefined {
+    const { document, tokens } = ctx.docInfo
+    const begin = document.offsetAt(ctx.cursor.translate(0, -length))
+    const idx = Token.findNearest(tokens, begin, 'right')
+    const operand = tokens[idx].begin === begin ? tokens[idx - 1] : tokens[idx]
+    if (!operand || !OPERAND_END_KINDS.has(operand.kind)) {
+        return undefined // also if inside of a comment or string
+    }
+    return Completion.newInstance({
+        preview: md`Insert \`${operator}\`.`,
+        target: rangeBefore(ctx.cursor, length),
+        snippet: operand.end >= begin ? ' ' + operator : operator,
+    })
+}
+
+/** Returns true if the token is between `if` or `while` and the block that follows. */
+function isInCondition(tokens: readonly Token[], startIdx: number): boolean {
+    for (let idx = startIdx; idx >= 0; --idx) {
+        switch (tokens[idx].kind as UnknownTokenKind) {
+            case 'IF':
+            case 'WHILE':
+                return true
+            case 'OPEN_CURLY':
+            case 'CLOSE_CURLY':
+            case 'SEMICOLON':
+            case 'FAT_ARROW':
+                return false
+        }
+    }
+    return false
+}
 
 /** Expands the function modifiers before the cursor, if functions can be declared there. */
 function completeHeader(

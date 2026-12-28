@@ -111,6 +111,17 @@ Type a shorthand, followed by a space. Before typing the space, hover over the s
 - Type `if` and two spaces to add an `if` block.
 - With multiple cursors or a selection, keys are typed as usual.
 
+### Type operators without symbols
+
+These are replaced as soon as they are typed, without a space. They must follow a value, as in `a za b` for `a + b`.
+
+| Where      | Shorthands                                                                                                |
+| :--------- | :-------------------------------------------------------------------------------------------------------- |
+| Values     | `za` `+`, `zs` `-`, `zd` `/`, `zm` `*`, `zr` `%`, `zx` `^`, `zu` `\|`, `zi` `&`, `zuu` `\|\|`, `zii` `&&` |
+| Conditions | `iz` `== 0`, `inz` `!= 0`, `ino` `== -1`, `inno` `!= -1`                                                  |
+
+All but `iz` may touch a name, so `countza` becomes `count +`. This also affects names such as `pizza` or `unzip`. Undo to get them back.
+
 ### Leave character literals
 
 Typing in an empty `''` or `b''` moves the cursor past the closing quote: `'▮'` becomes `'a'▮`. Both quotes must already be there, as after `cof `.

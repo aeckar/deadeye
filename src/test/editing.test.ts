@@ -304,6 +304,27 @@ suite('Editing', () => {
         assert.strictEqual(read(editor), 'const MAX_SIZE: usize = 7|')
     })
 
+    test('operators are inserted while typing', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        for (const [keys, expected] of [
+            ['a za b', 'a + b|'],
+            ['aza b', 'a + b|'],
+            ['a zi b', 'a & b|'],
+            ['a zi i', 'a & i|'], // begins a name, since it does not touch the operator
+            ['a zii b', 'a && b|'],
+            ['a zuu b', 'a || b|'],
+        ]) {
+            const typed = await type('fn f() { let c = |; }', keys)
+            assert.strictEqual(typed, `fn f() { let c = ${expected}; }`, keys)
+        }
+        assert.strictEqual(
+            await type('fn f() { if | {} }', 'a inz zii size'),
+            'fn f() { if a != 0 && size| {} }',
+        )
+    })
+
     test('character literals are left once complete', async function () {
         if (!canType) {
             this.skip()

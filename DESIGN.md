@@ -27,6 +27,14 @@ Costs are per keystroke in a Rust file of about 1,000 lines:
 
 Tree-sitter would save a few milliseconds at most, and its syntax tree would still have to be mapped to our scopes. It is worth reconsidering if very large files become slow. A language server is only worthwhile for what cannot be derived from syntax, such as inferred types, and should then be queried on demand instead of on every keystroke.
 
+## Operator Shorthands
+
+Operators are typed as `z` followed by a letter, such as `za` for `+`. The letters are only mnemonics. They need not describe every use of a symbol, such as `&` in a reference.
+
+- **Conflicts with names:** The shorthands may touch a name, so `pizza` becomes `piz +`. In 308,000 lines of the standard library and other crates, only about 1 in 4,000 words contains one of them after its first letter, mostly `specialization` and `unzip`. This is too rare to matter, and can be undone.
+- **Exception for `iz`:** In conditions, about 1 in 80 words contains `iz`, mostly `size` and `usize`. It must therefore not touch a name, which also spares `quiz`. The other comparisons are as rare as the operators, so they have no such rule.
+- **Strain on the left pinky:** On a QWERTY keyboard, `z` is typed with the left pinky, which may seem like a lot of work for one finger. However, the symbols already require it to hold Shift, so the shorthands do not add to it.
+
 ## Editor Support
 
 This extension only targets VS Code, and the core engine is free to use types from its API. We have considered making the engine editor-agnostic, but have decided against it for now:
