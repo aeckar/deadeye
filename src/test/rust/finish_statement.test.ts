@@ -194,6 +194,18 @@ suite('Rust `;` Key', () => {
         ])
     })
 
+    test('blocks are not left from a blank line before other code', () => {
+        assertTyped(';', [
+            ['fn f() {\n    a();\n    |\n    b();\n}', 'fn f() {\n    a();\n    ;|\n    b();\n}'],
+            ['fn f() {\n    |\n    b();\n}', 'fn f() {\n    ;|\n    b();\n}'],
+            ['fn f() {\n    a();\n    |\n    // b\n}', 'fn f() {\n    a();\n    ;|\n    // b\n}'],
+            [
+                'fn f() {\n    if a {\n        |\n        b();\n    }\n}',
+                'fn f() {\n    if a {\n        ;|\n        b();\n    }\n}',
+            ],
+        ])
+    })
+
     test('conditions and alike are followed by a block', () => {
         assertTypedIn('fn f()', ';', [
             ['if foo(a|)', 'if foo(a) {\n    |\n}'],

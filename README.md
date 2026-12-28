@@ -103,7 +103,7 @@ Press `;` anywhere in unfinished code to complete it and move on. Separate words
 | After `->`                                        | Adds the body and moves inside. The arrow is removed if there is no type              |
 | In a statement                                    | Ends it and moves to a new line. An empty `: ` or `= ` is removed                     |
 | In a `return`, `break`, `continue` or last value  | Leaves the block, and ends the statement around it if needed                          |
-| On a blank line                                   | Leaves the block. If the last line is a call that can be returned, its `;` is removed |
+| On a blank line at the end of a block             | Leaves the block. If the last line is a call that can be returned, its `;` is removed |
 | After `struct A`, `mod a` or a method in a trait  | Ends the declaration without a body                                                   |
 | After `enum A`, `impl A`, `if a`, `match a`, etc. | Adds the body and moves inside                                                        |
 | After `for a`                                     | Adds `in`                                                                             |

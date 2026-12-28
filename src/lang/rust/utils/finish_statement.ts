@@ -187,7 +187,8 @@ class StatementFinisher {
     /**
      * Applies the first rule that matches, in the following order:
      * 1. An array with a single item is given a length: {@link finishLength}
-     * 2. A blank line leaves its block: {@link finishBlock}
+     * 2. A blank line at the end of a block leaves it: {@link finishBlock}. If more code follows,
+     *    the key is typed as usual
      * 3. A field or variant ends the `struct` or `enum` around it: {@link leave}
      * 4. Before its body, a function or declaration moves on to its next part:
      *    {@link finishSignature} and {@link finishDeclaration}
@@ -221,7 +222,8 @@ class StatementFinisher {
             return undefined
         }
         if (anchorIdx === -1) {
-            return blockIdx === -1 ? undefined : this.finishBlock()
+            const isLast = blockIdx !== -1 && code.nextIdx === code.matchOf(blockIdx)
+            return isLast ? this.finishBlock() : undefined
         }
         if (['struct', 'enum'].includes(code.scopeIn(blockIdx) ?? '')) {
             return this.leave(blockIdx)
