@@ -136,16 +136,17 @@ export class Token extends Span {
     }
 
     /**
-     * Angle brackets between any others are ignored, since they may be comparisons: `(a < b)`.
+     * Angle brackets are ignored, since they may be comparisons: `(a < b)`.
+     *
+     * @see {@link Syntax.findAngleBracket}
      *
      * Stops at any bracket that is closed without being opened, or the reverse if going backwards.
      */
     private findMatch(tokens: readonly Token[], startIdx: number, step: 1 | -1): number {
-        const isAngle = this.isAngleBracket()
         let depth = 0
         for (let idx = startIdx; idx >= 0 && idx < tokens.length; idx += step) {
             const tok = tokens[idx]
-            if (!tok.isBracket() || (!isAngle && tok.isAngleBracket())) {
+            if (!tok.isBracket() || tok.isAngleBracket()) {
                 continue
             }
             if (tok.isOpenBracket() === this.isOpenBracket()) {
@@ -341,7 +342,11 @@ export type LanguageConfig = {
     readonly $split?: SplitConfig
 }
 
-/** Maps token kinds to the kinds of the string tokens they consist of, in order. */
+/**
+ * Maps token kinds to the kinds of the string tokens they consist of, in order.
+ *
+ * If there is only one, the whole token may be read as that kind, such as `::<` as `<`.
+ */
 export type SplitConfig = Readonly<Record<UnknownTokenKind, readonly UnknownTokenKind[]>>
 
 /** Any input to {@link Syntax.resolve}. */
@@ -449,10 +454,78 @@ export class Syntax {
         return kinds.map(e => {
             const kind = e as TokenKind
             const { tag, value } = this.strings.get(kind)!
-            const part = Token.newInstance(begin, value.length, tag, kind)
+            const length = kinds.length === 1 ? tok.length : value.length
+            const part = Token.newInstance(begin, length, tag, kind)
             begin = part.end
             return part
         })
+    }
+
+    /**
+     * Returns the angle bracket that closes or opens the given one, or `undefined` if there is none,
+     * such as for a comparison.
+     *
+     * The result may only be a part of a token, such as one half of `>>`.
+     *
+     * Since only operators have a space on both sides, `<` is ignored if it does. This is not needed
+     * for `>`, since any type arguments before a comparison are already closed.
+     *
+     * Anything in other brackets is skipped, and the search ends where those around it do.
+     *
+     * @param bracket The bracket to match, if it is only a part of the token, as given by {@link split}.
+     * @see {@link Token.findCloseBracket} for any other kind of bracket
+     */
+    findAngleBracket(
+        tokens: readonly Token[],
+        bracketIdx: number,
+        bracket: Token = tokens[bracketIdx],
+    ): Token | undefined {
+        const isOpen = bracket.isOpenBracket()
+        if (isOpen && isSpaced(bracketIdx)) {
+            return undefined
+        }
+        const step = isOpen ? 1 : -1
+        let depth = 0
+        let outerDepth = 0 // of other brackets
+        for (let idx = bracketIdx; idx >= 0 && idx < tokens.length; idx += step) {
+            const tok = tokens[idx]
+            if (tok.isBracket() && !tok.isAngleBracket()) {
+                outerDepth += tok.isOpenBracket() === isOpen ? 1 : -1
+                if (outerDepth < 0) {
+                    return undefined
+                }
+                continue
+            }
+            if (outerDepth !== 0) {
+                continue
+            }
+            const parts = this.split(tok) ?? [tok]
+            for (const part of isOpen ? parts : parts.reverse()) {
+                if (
+                    idx === bracketIdx &&
+                    (isOpen ? part.begin <= bracket.begin : part.end >= bracket.end)
+                ) {
+                    continue // not after the bracket
+                }
+                if (!part.isAngleBracket() || (part.isOpenBracket() && isSpaced(idx))) {
+                    continue
+                }
+                if (part.isOpenBracket() === isOpen) {
+                    depth += 1
+                } else if (depth === 0) {
+                    return part
+                } else {
+                    depth -= 1
+                }
+            }
+        }
+        return undefined
+
+        /** Returns true if there is whitespace on both sides of the token. */
+        function isSpaced(idx: number): boolean {
+            const { begin, end } = tokens[idx]
+            return tokens[idx - 1]?.end < begin && tokens[idx + 1]?.begin > end
+        }
     }
 
     /**

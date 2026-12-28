@@ -96,6 +96,46 @@ suite('Editing', () => {
         }
     })
 
+    test('angle brackets are removed with their match, unless they are operators', async () => {
+        for (const [command, src, expected] of [
+            // operators
+            ['deleteLeft', 'fn f() { if a <| b && c > d {} }', 'fn f() { if a | b && c > d {} }'],
+            ['deleteLeft', 'fn f() { if a < b && c >| d {} }', 'fn f() { if a < b && c | d {} }'],
+            ['deleteRight', 'fn f() { if a |< b && c > d {} }', 'fn f() { if a | b && c > d {} }'],
+            ['deleteRight', 'fn f() { if a < b && c |> d {} }', 'fn f() { if a < b && c | d {} }'],
+            [
+                'deleteLeft',
+                'fn f() { let a: Vec<Vec<u8>> = b; if c >| d {} }',
+                'fn f() { let a: Vec<Vec<u8>> = b; if c | d {} }',
+            ],
+            // type arguments
+            ['deleteLeft', 'type A = Vec<|u8>;', 'type A = Vec|;'],
+            ['deleteLeft', 'type A = Vec<u8>|;', 'type A = Vec|;'],
+            ['deleteRight', 'type A = Vec|<u8>;', 'type A = Vec|;'],
+            ['deleteRight', 'type A = Vec<u8|>;', 'type A = Vec|;'],
+            ['deleteLeft', 'type A = Vec<|Vec<u8>>;', 'type A = Vec|;'],
+            ['deleteLeft', 'type A = Vec<Vec<|u8>>;', 'type A = Vec<Vec|>;'],
+            ['deleteLeft', 'let a: Vec<u8>|= b;', 'let a: Vec|= b;'],
+            // one half of a token
+            ['deleteLeft', 'type A = Vec<Vec<u8>>|;', 'type A = Vec|;'],
+            ['deleteLeft', 'type A = Vec<Vec<u8>|>;', 'type A = Vec<Vec|>;'],
+            ['deleteRight', 'type A = Vec<Vec<u8|>>;', 'type A = Vec<Vec|>;'],
+            ['deleteRight', 'type A = Vec<Vec<u8>|>;', 'type A = Vec|;'],
+            ['deleteRight', 'type A = Vec|<<T as A>::B>;', 'type A = Vec|;'],
+            ['deleteLeft', 'fn f() { a >>| b; }', 'fn f() { a | b; }'],
+            ['deleteLeft', 'fn f() { a <<| b; }', 'fn f() { a | b; }'],
+            ['deleteLeft', 'fn f() { a >=| b; }', 'fn f() { a | b; }'],
+            // turbofish
+            ['deleteLeft', 'fn f() { a::<B>|(); }', 'fn f() { a|(); }'],
+            ['deleteLeft', 'fn f() { a::<|B>(); }', 'fn f() { a|(); }'],
+            ['deleteRight', 'fn f() { a|::<B>(); }', 'fn f() { a|(); }'],
+            ['deleteRight', 'fn f() { a::<B|>(); }', 'fn f() { a|(); }'],
+            ['deleteLeft', 'fn f() { a::<Vec<u8>>|(); }', 'fn f() { a|(); }'],
+        ]) {
+            assert.strictEqual(await press(src, command), expected, `${command} ${src}`)
+        }
+    })
+
     test('strings and characters are removed whole once a quote would be', async () => {
         for (const [command, src, expected] of [
             // between the quotes

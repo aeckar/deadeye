@@ -119,6 +119,7 @@ export const rustLanguage = Syntax.newInstance({
         SHR: ['CLOSE_ANGLE', 'CLOSE_ANGLE'],
         SHR_ASSIGN: ['CLOSE_ANGLE', 'CLOSE_ANGLE', 'EQUALS'],
         GE: ['CLOSE_ANGLE', 'EQUALS'],
+        TURBOFISH: ['OPEN_ANGLE'], // read as a whole, so that `::` is deleted with it (simpler)
     },
 
     // assumes Rust 2018 or later, where `dyn` is a strict keyword

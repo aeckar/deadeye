@@ -6,7 +6,8 @@
 //! Without a `;` or `,` in between, a statement or item is assumed to end before the next line
 //! that is not indented any further.
 import { RustScopeKind } from '@/lang/rust/scopes'
-import { OPERAND_KINDS, splitBrackets } from '@/lang/rust/utils/extract_target'
+import rustLanguage from '@/lang/rust/syntax'
+import { OPERAND_KINDS } from '@/lang/rust/utils/extract_target'
 import { WORD } from '@/lang/rust/utils/match_name'
 import { CompletionContext } from '@/schema/completions'
 import { KindSet, Token, UnknownTokenKind } from '@/schema/syntax'
@@ -93,7 +94,7 @@ export type Statement = {
  *
  * Builds on:
  * - {@link Token.findCloseBracket} to match brackets
- * - {@link splitBrackets} for angle brackets that share a token, such as `>>`
+ * - {@link rustLanguage.split} for angle brackets that share a token, such as `>>`
  * - {@link OPERAND_KINDS} to tell comparisons apart from type arguments
  */
 class CodeView {
@@ -249,7 +250,7 @@ class CodeView {
         const tok = this.tokens[idx]
         const isSpaced = this.tokens[idx - 1]?.end !== tok.begin
         let depth = 0
-        for (const part of splitBrackets(tok)) {
+        for (const part of rustLanguage.split(tok) ?? [tok]) {
             const kind = part.kind as UnknownTokenKind
             if (kind === 'OPEN_ANGLE') {
                 depth += isSpaced && this.isOperandEnd(idx - 1) ? 0 : 1

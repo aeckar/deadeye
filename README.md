@@ -178,7 +178,7 @@ The cursor moves to the new function, directly before `fn`, so that `p` makes it
 
 ### Delete whole tokens
 
-Backspace and Delete remove a keyword, symbol or number at once. Names and comments are removed one character at a time, and so is the text between the quotes of a string or character. Deleting one of its quotes removes the whole literal. Deleting a bracket also removes its match and everything between them: `a(b, c)▮` becomes `a▮`.
+Backspace and Delete remove a keyword, symbol or number at once. Names and comments are removed one character at a time, and so is the text between the quotes of a string or character. Deleting one of its quotes removes the whole literal. Deleting a bracket also removes its match and everything between them: `a(b, c)▮` becomes `a▮`. This includes the `<` and `>` around type arguments, but not comparisons such as `a < b`.
 
 ### Inspect tokens and scopes
 

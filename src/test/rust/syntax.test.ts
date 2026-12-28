@@ -280,8 +280,6 @@ suite('Rust Tokenizer', () => {
             ['f(a > b); g()', 1, 7],
             ['{ a < b }', 0, 8],
             ['f(<A<B>>::c, (d))', 1, 16],
-            ['Vec<(A, B)>', 3, 10],
-            ['(a < b) > c', 3, -1],
             ['(a]; (b)', 0, -1],
         ] as const) {
             const tokens = rustLanguage.tokenize(src)
@@ -292,6 +290,63 @@ suite('Rust Tokenizer', () => {
                 const found = tokens[closeIdx].findOpenBracket(tokens, closeIdx - 1)
                 assert.strictEqual(found, openIdx, src)
             }
+        }
+    })
+
+    test('angle brackets match unless they are operators', () => {
+        for (const [src, open, close] of [
+            ['Vec<u8>', 3, 6],
+            ['Vec<u8 >', 3, 7],
+            ['let a: <T as A>::B', 7, 14],
+            ['impl<\n    A,\n> B', 4, 13],
+            ['Vec<Vec<u8>>', 3, 11],
+            ['Vec<Vec<u8>>', 7, 10],
+            ['let a: Vec<u8>= b', 10, 13],
+            ['A<{ b > c }>', 1, 11],
+            ['A<{ b < c }>', 1, 11],
+            ['A<{ 1 << 2 }>', 1, 12],
+            ['a < b && c > d', 2, -1],
+            ['a < b && c > d', -1, 11],
+            ['a << b && c > d', -1, 12],
+            ['let a: Vec<Vec<u8>> = b; if c > d {}', -1, 30],
+            ['Vec<(A, B)>', 3, 10],
+            ['(a < b) > c', 3, -1],
+            ['(a <b) > c', 3, -1],
+        ] as const) {
+            const tokens = rustLanguage.tokenize(src)
+            for (const [begin, expected] of [
+                [open, close],
+                [close, open],
+            ]) {
+                const idx = tokens.findIndex(e => e.begin === begin)
+                if (idx !== -1 && tokens[idx].isAngleBracket()) {
+                    const found = rustLanguage.findAngleBracket(tokens, idx)?.begin ?? -1
+                    assert.strictEqual(found, expected, `${src} at ${begin}`)
+                }
+            }
+        }
+    })
+
+    test('parts of a token match separate angle brackets', () => {
+        for (const [src, pos, expected] of [
+            ['Vec<Vec<u8>>', 10, 7],
+            ['Vec<Vec<u8>>', 11, 3],
+            ['Vec<<T as A>::B>', 3, 15],
+            ['Vec<<T as A>::B>', 4, 11],
+            ['a::<B>()', 1, 5],
+            ['a::<B>()', 5, 1],
+            ['a >> b', 2, -1],
+            ['a >> b', 3, -1],
+            ['a << b', 2, -1],
+            ['a << b', 3, -1],
+        ] as const) {
+            const tokens = rustLanguage.tokenize(src)
+            const idx = tokens.findIndex(e => e.begin <= pos && pos < e.end)
+            const part = (rustLanguage.split(tokens[idx]) ?? [tokens[idx]]).find(
+                e => e.begin === pos,
+            )
+            const found = rustLanguage.findAngleBracket(tokens, idx, part)?.begin ?? -1
+            assert.strictEqual(found, expected, `${src} at ${pos}`)
         }
     })
 

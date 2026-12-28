@@ -641,7 +641,8 @@ export class ScopeStream<ScopeKind extends string> {
      *
      * The token is only split if, for every close bracket it contains,
      * there is a scope at the top of the stack waiting for it.
-     * Otherwise (e.g. `a >> b`), the only part is the token itself.
+     * Otherwise (e.g. `a >> b`), the only part is the token itself. This is also the case if it would
+     * only change kind, so that scopes can tell `::<` apart from `<`.
      */
     private split(): Token[] {
         if (this.isExhausted()) {
@@ -649,10 +650,13 @@ export class ScopeStream<ScopeKind extends string> {
         }
         const tok = this.tokens[this._idx]
         const parts = this.lang.split(tok)
+        if (!parts || parts.length === 1) {
+            return [tok]
+        }
         const canSplit = parts
-            ?.filter(e => e.isCloseBracket())
+            .filter(e => e.isCloseBracket())
             .every((e, idx) => this.unclosed.at(-1 - idx)?.isOnlyClosedBy(e.tag))
-        return canSplit ? parts! : [tok]
+        return canSplit ? parts : [tok]
     }
 
     /** Returns true if the current token is the tail. */

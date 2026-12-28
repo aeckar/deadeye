@@ -1,3 +1,4 @@
+import DocumentInfo from '@/document_info'
 import { Token } from '@/schema/syntax'
 import DocumentInfoService from '@/services/document_info_service'
 import Tape from '@/tape'
@@ -188,22 +189,17 @@ class TextDeletionService {
             return
         }
         // between tokens; perform deletion between lines also
+        const bracket = this.partAt(docInfo, tok, deletedBegin)
+        const match = this.findMatch(docInfo, idx, bracket)
+        if (match) {
+            // includes any whitespace between the cursor and the bracket
+            const begin = Math.min(bracket.begin, match.begin, offset)
+            const end = Math.max(bracket.end, match.end, offset)
+            await context.delete(begin, end, editor)
+            return
+        }
         if (direction === 'left') {
             // preserve leading whitespace for indentation
-            if (tok.isOpenBracket()) {
-                const close = tokens[tok.findCloseBracket(tokens, idx + 1)]
-                if (close) {
-                    await context.delete(tok.begin, close.end, editor)
-                    return
-                }
-            }
-            if (tok.isCloseBracket()) {
-                const open = tokens[tok.findOpenBracket(tokens, idx - 1)]
-                if (open) {
-                    await context.delete(open.begin, offset, editor)
-                    return
-                }
-            }
             const tape = Tape.over(text, offset)
             const ws = tape.consumeWs().length
             if (tape.isAtLineSep()) {
@@ -214,20 +210,6 @@ class TextDeletionService {
             await context.delete(tok.begin, offset, editor)
             return
         }
-        if (tok.isOpenBracket()) {
-            const close = tokens[tok.findCloseBracket(tokens, idx + 1)]
-            if (close) {
-                await context.delete(offset, close.end, editor)
-                return
-            }
-        }
-        if (tok.isCloseBracket()) {
-            const open = tokens[tok.findOpenBracket(tokens, idx - 1)]
-            if (open) {
-                await context.delete(open.begin, tok.end, editor)
-                return
-            }
-        }
         const tape = Tape.over(text, tok.end)
         const ws = tape.consumeWs().length
         if (tape.isAtLineSep()) {
@@ -236,6 +218,30 @@ class TextDeletionService {
             return
         }
         await context.delete(offset, tok.end, editor)
+    }
+
+    /** Returns the part of the token nearest to the offset, such as one half of `>>`. */
+    private static partAt({ langInfo }: DocumentInfo<string>, tok: Token, offset: number): Token {
+        const parts = langInfo.language.split(tok) ?? [tok]
+        return parts.find(e => offset < e.end) ?? parts.at(-1)!
+    }
+
+    /**
+     * Returns the bracket that matches the given one, or `undefined` if there is none.
+     *
+     * @param bracket The token at the index, or a part of it.
+     */
+    private static findMatch(
+        { langInfo, tokens }: DocumentInfo<string>,
+        idx: number,
+        bracket: Token,
+    ): Token | undefined {
+        if (bracket.isAngleBracket()) {
+            return langInfo.language.findAngleBracket(tokens, idx, bracket)
+        }
+        return bracket.isOpenBracket()
+            ? tokens[bracket.findCloseBracket(tokens, idx + 1)]
+            : tokens[bracket.findOpenBracket(tokens, idx - 1)]
     }
 
     /**

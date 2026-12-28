@@ -6,7 +6,7 @@
 //!
 //! `code_view.ts` also uses this to tell apart operators and brackets.
 import rustLanguage from '@/lang/rust/syntax'
-import { KindSet, Token, TokenKind } from '@/schema/syntax'
+import { KindSet, Token } from '@/schema/syntax'
 
 /** Separators, block openers, and keywords before expressions. */
 const STOP_KINDS: KindSet = new Set([
@@ -151,7 +151,7 @@ function findTargetBound(tokens: readonly Token[], startIdx: number, step: 1 | -
                     break
             }
         }
-        const parts = splitBrackets(tok)
+        const parts = rustLanguage.split(tok) ?? [tok]
         for (const part of step === 1 ? parts : parts.reverse()) {
             if (unclosed.length === 0 && (STOP_KINDS.has(part.kind) || isInfix(idx))) {
                 return bound
@@ -196,13 +196,4 @@ function findTargetBound(tokens: readonly Token[], startIdx: number, step: 1 | -
         }
         return unclosed.pop() === type
     }
-}
-
-/** Returns every angle bracket in the token (e.g. `>>`) as its own token. */
-export function splitBrackets(tok: Token): Token[] {
-    if (tok.kind === 'TURBOFISH') {
-        const kind = 'OPEN_ANGLE' as TokenKind
-        return [Token.newInstance(tok.begin, tok.length, rustLanguage.tagForKind(kind)!, kind)]
-    }
-    return rustLanguage.split(tok) ?? [tok]
 }
