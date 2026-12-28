@@ -1,7 +1,12 @@
-import { extractFunctionCommand, finishFunction } from '@/lang/rust/extract_function'
-import { applyEdits } from '@/schema/key_edits'
+import { extractFunctionCommand, finishFunction } from '@/lang/rust/utils/extract_function'
+import { LineEdit } from '@/schema/completions'
 import * as assert from 'assert'
 import { CodeAction } from 'vscode'
+
+/** Returns the text after every edit is applied. */
+function applyEdits(text: string, edits: readonly LineEdit[]): string {
+    return edits.reduceRight((s, e) => s.slice(0, e.begin) + e.text + s.slice(e.end), text)
+}
 
 /** Returns a code action with the given arguments, in the format used by rust-analyzer. */
 function actionOf(...args: unknown[]): CodeAction {

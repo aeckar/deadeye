@@ -1,4 +1,4 @@
-import { extractRustTargetReversed, extractTarget } from '@/lang/rust/extract_target'
+import { extractRustTargetReversed, extractTarget } from '@/lang/rust/utils/extract_target'
 import rustLanguage from '@/lang/rust/syntax'
 import * as assert from 'assert'
 

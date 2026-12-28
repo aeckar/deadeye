@@ -1,5 +1,4 @@
 import rustCompletions from '@/lang/rust/completions'
-import rustKeys from '@/lang/rust/keys'
 import rustScopes from '@/lang/rust/scopes'
 import rustLanguage from '@/lang/rust/syntax'
 import LanguageInfo from '@/language_info'
@@ -30,8 +29,6 @@ class LanguageInfoService {
                 rustCompletions,
                 rustLanguage,
                 rustScopes,
-                null,
-                rustKeys,
             ) as LanguageInfo<string>,
         )
     }

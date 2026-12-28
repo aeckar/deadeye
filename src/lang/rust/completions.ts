@@ -1,16 +1,17 @@
+import rustScopes from '@/lang/rust/scopes'
 import {
     extractableRange,
     extractFunctionAction,
     functionNameBefore,
-} from '@/lang/rust/extract_function'
-import { extractRustTargetReversed } from '@/lang/rust/extract_target'
-import { matchHeader } from '@/lang/rust/match_header'
-import { matchItemName, matchName, matchWords } from '@/lang/rust/match_name'
-import rustScopes from '@/lang/rust/scopes'
+} from '@/lang/rust/utils/extract_function'
+import { extractRustTargetReversed } from '@/lang/rust/utils/extract_target'
+import { matchHeader } from '@/lang/rust/utils/match_header'
+import { matchName, matchItemName, matchWords } from '@/lang/rust/utils/match_name'
 import { Completion, CompletionContext, CompletionRegistry } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
 import { Token } from '@/schema/syntax'
 import Tape from '@/tape'
+import { ENDS_IN_SPACE } from '@/utils/constants'
 import { md } from '@/utils/diagnostics'
 import { reverse } from '@/utils/strings'
 import { rangeBefore } from '@/utils/vscode'
@@ -173,7 +174,7 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
         `,
         minLookbehind: 'a b '.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             const found = matchName(ctx)
             if (!found) {
                 return undefined
@@ -222,9 +223,9 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
         `,
         minLookbehind: 'mod a '.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             const left = ctx.left().rest()
-            const found = /\S $/.test(left) ? matchItemName(left) : undefined
+            const found = ENDS_IN_SPACE.test(left) ? matchItemName(left) : undefined
             if (!found || ctx.right().rest().trim() !== '' || ctx.inScope('macroRules')) {
                 return undefined
             }
@@ -254,7 +255,7 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
             | c    | <u>c</u>onst                      |
             | a    | <u>a</u>sync                      |
             | u    | <u>u</u>nsafe                     |
-            | x    | e<u>x</u>tern "/* placeholder */" |
+            | x    | e<u>x</u>tern "/_ placeholder _/" |
 
             Modifiers that are already written are kept, and all are put in canonical order
             (\`pub\` → \`const\`/\`async\` → \`unsafe\` → \`extern\`).
@@ -269,7 +270,7 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
         `,
         minLookbehind: 'f'.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             return /^fn\b/.test(ctx.right().rest()) ? undefined : completeHeader(ctx)
         },
     },
@@ -285,7 +286,7 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
             | c    | <u>c</u>onst                      |
             | a    | <u>a</u>sync                      |
             | u    | <u>u</u>nsafe                     |
-            | x    | e<u>x</u>tern "/* placeholder */" |
+            | x    | e<u>x</u>tern "/_ placeholder _/" |
 
             Modifiers that are already written are kept, and all are put in canonical order
             (\`pub\` → \`const\`/\`async\` → \`unsafe\` → \`extern\`).
@@ -301,7 +302,7 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
         `,
         minLookbehind: 'p'.length,
         trigger: '',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             return /^fn\b/.test(ctx.right().rest()) ? completeHeader(ctx) : undefined
         },
     },
@@ -323,7 +324,7 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
         `,
         minLookbehind: 'if  '.length,
         trigger: '',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             if (!/(?:^|[^\p{XID_Continue}])if {2}$/u.test(ctx.left().rest())) {
                 return undefined
             }
@@ -368,7 +369,7 @@ Insert \`if\` block, then move to conditional.
         `,
         minLookbehind: 'l'.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             if (!ctx.isNearestScope(['fn', 'declMacro']) && ctx.nearestScope) {
                 return undefined
             }
@@ -424,7 +425,7 @@ Insert \`if\` block, then move to conditional.
         `,
         minLookbehind: 'else'.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             const form = ctx.left().rest().trim()
             const scope = ctx.nearestScope
             if ((form !== 'else' && form !== 'elif') || !scope) {
@@ -487,7 +488,7 @@ Insert \`if\` block, then move to conditional.
         `,
         minLookbehind: 1,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             if (ctx.nearestScope) {
                 return undefined
             }
@@ -549,7 +550,7 @@ Insert \`if\` block, then move to conditional.
         `,
         minLookbehind: '.s'.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             const tape = ctx.left().reversed()
             if (tape.consumeAt('s') === '') {
                 return undefined
@@ -598,7 +599,7 @@ Wrap as slice type.
         `,
         minLookbehind: 'x'.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             if (ctx.nearestScope) {
                 return undefined
             }
@@ -628,7 +629,7 @@ Insert \`extern "\${1:C}" \`.
         `,
         minLookbehind: 'at'.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             const tape = ctx.left().reversed()
             if (
                 tape.consumeAt('mrp') === '' ||
@@ -669,7 +670,7 @@ Insert \`#[$0]\`.
         `,
         minLookbehind: 'mustuse'.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             if (!ctx.isNearestScope('impl') && ctx.nearestScope) {
                 return undefined
             }
@@ -712,7 +713,7 @@ Insert \`#[must_use]\`.
         `,
         minLookbehind: 'il'.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             if (!ctx.isNearestScope('impl') && ctx.nearestScope) {
                 return undefined
             }
@@ -744,7 +745,7 @@ Insert \`#[inline]\`
         `,
         minLookbehind: 'p'.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             if (!ctx.isNearestScope(['fn', 'declMacro'])) {
                 return undefined
             }
@@ -784,7 +785,7 @@ Inserts \`println!("$0")\`.
         `,
         minLookbehind: 'p'.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             if (!ctx.isNearestScope('fnParams')) {
                 return undefined
             }
@@ -832,7 +833,7 @@ Inserts \`println!("$0")\`.
         `,
         minLookbehind: 'derive'.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             if (ctx.left().rest().trim() !== 'derive' || ctx.right().rest().trim() !== '') {
                 return undefined
             }
@@ -866,7 +867,7 @@ Insert \`#[derive()]\`.
         `,
         minLookbehind: 'vecof'.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             const scopes = [
                 'typeAnno',
                 'returnType',
@@ -906,7 +907,7 @@ Insert \`#[derive()]\`.
         `,
         minLookbehind: 'sof'.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             const { nearestScope } = ctx
             if (!nearestScope || /^type|Type|Params$|^struct$|^enum/.test(nearestScope.kind)) {
                 return undefined
@@ -943,7 +944,7 @@ Insert \`#[derive()]\`.
         `,
         minLookbehind: 'x a '.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             const tape = ctx.left().reversed()
             if (tape.consumeAt(' ') === '' || Tape.isWs(tape.cur() ?? ' ')) {
                 return undefined
@@ -989,7 +990,7 @@ Insert \`#[derive()]\`.
         `,
         minLookbehind: 'a b '.length,
         trigger: ' ',
-        resolver(ctx): Completion | undefined {
+        resolver(ctx) {
             const found = matchWords(ctx)
             return (
                 found &&

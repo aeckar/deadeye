@@ -5,7 +5,6 @@ import { CodeAction, Command, MarkdownString, Position, Range, TextDocument } fr
 
 import DocumentInfo from '@/document_info'
 import log from '@/logger'
-import { CursorEdit } from '@/schema/key_edits'
 import { Token } from '@/schema/syntax'
 import Scope from '@/scope'
 import Tape from '@/tape'
@@ -142,6 +141,22 @@ export class CompletionFamily<ScopeKind extends string> {
     ): CompletionFamily<ScopeKind> {
         return new this(cfg.docs, cfg.minLookbehind, cfg.trigger, cfg.resolver)
     }
+}
+
+/** Replaces a range of text, using offsets from before any other edit is applied. */
+export type LineEdit = {
+    readonly begin: number
+    readonly end: number
+    readonly text: string
+}
+
+/** Edits to a document, and where they leave the cursor. */
+export type CursorEdit = {
+    /** Sorted by position, and never overlapping. */
+    readonly edits: readonly LineEdit[]
+
+    /** The offset of the cursor after every edit is applied. */
+    readonly cursor: number
 }
 
 /** Describes the last edit of a code action, given the text and cursor it resulted in. */

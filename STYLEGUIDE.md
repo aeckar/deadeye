@@ -17,7 +17,7 @@ const processDocument = (text: string): Tokens => { ... };
 - **Arrow Functions:** Reserve arrow functions for closures capturing scope variables, callback parameters, or implementing inline closure types
 - **Internal Helper Functions:** Place inner/nested helper functions at the very end of the containing function body to keep the primary logic prominent for readability
 - **Closure Arguments:** Arguments passed to closures for basic functional operations (e.g. `map`, `find`, `filter`) should be named a single letter. This includes destructured arguments, but does not apply when arguments are of different types
-- **Return Types:** All functions should have an explicit return type, except for generator functions and those returning `void`
+- **Return Types:** All functions should have an explicit return type, except for generator functions, those returning `void`, and those whose type is already declared by what they are assigned or passed to (e.g. completion resolvers)
 - **Unbound Closures:** Class methods should never be passed as closures, to prevent bugs where the closure expects a `this` argument
 
 ## 2. Object-Oriented Patterns & Types
@@ -70,6 +70,16 @@ function functionNameBefore(text: string): { begin: number; name: string } | und
 - **Falsy Checks & `undefined`:** Always perform explicit `=== undefined` checks for `string` and `number` types. Relying on implicit truthiness checks (`!val`) creates subtle bugs because `0` and `""` are falsy. Arrays are allowed to be implicitly converted.
 - **`null` vs. `undefined`:** Use `null` instead of `undefined` when explicitly clearing or declaring optional properties or variables.
 - **Namespaces:** Do not use namespaces, they are a legacy feature
+- **Type Conversions:** Do not convert the type of a property by annotating a destructured variable with a structural type. Use `as`, or annotate a plain variable
+
+```ts
+// Preferred
+const kind = tok.kind as UnknownTokenKind
+const kind: UnknownTokenKind = tok.kind
+
+// Avoid
+const { kind }: { kind: UnknownTokenKind } = tok
+```
 
 ## 5. Naming Conventions
 

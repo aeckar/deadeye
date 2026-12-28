@@ -1,4 +1,8 @@
-import rustGrammar from '@/lang/rust/grammar'
+//! Finds the type or expression next to a token, such as `foo(a)` in `let x = foo(a)`.
+//!
+//! Used by the slice completion, which wraps the code before it: `foo(a).s` becomes `[foo(a)]`.
+//! Independent of the other utilities. Unlike `extract_function.ts`, this never moves code elsewhere,
+//! and finds a single operand instead of everything since the start of the scope.
 import rustLanguage from '@/lang/rust/syntax'
 import { Token, TokenKind, UnknownTokenKind } from '@/schema/syntax'
 
@@ -27,6 +31,29 @@ const SIGIL_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
     'ASTERISK',
     'BANG',
     'MINUS',
+])
+
+/** Tokens that may end an operand. */
+const OPERAND_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
+    'ID',
+    'META_ID',
+    'RAW_IDENT',
+    'SELF',
+    'SELF_TY',
+    'AWAIT',
+    'TRUE',
+    'FALSE',
+    'INTEGER',
+    'FLOAT',
+    'CHAR',
+    'BYTE_CHAR',
+    'STRING',
+    'BYTE_STRING',
+    'RAW_STRING',
+    'RAW_BYTE_STRING',
+    'CLOSE_PAREN',
+    'CLOSE_BRAC',
+    'QMARK',
 ])
 
 /**
@@ -117,9 +144,7 @@ function findTargetBound(tokens: readonly Token[], startIdx: number, step: 1 | -
     /** Returns `true` if the token is a sigil between two operands. */
     function isInfix(idx: number): boolean {
         return (
-            SIGIL_KINDS.has(tokens[idx].kind) &&
-            idx > 0 &&
-            rustGrammar.operandKinds.has(tokens[idx - 1].kind)
+            SIGIL_KINDS.has(tokens[idx].kind) && idx > 0 && OPERAND_KINDS.has(tokens[idx - 1].kind)
         )
     }
 

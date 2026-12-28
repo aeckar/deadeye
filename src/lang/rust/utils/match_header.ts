@@ -1,3 +1,8 @@
+//! Expands the letters before a function into modifiers, such as `paf` into `pub async fn`.
+//!
+//! Used by the function header completions, and independent of the other utilities.
+//! Only reads the line itself. Whether a function can be declared there is up to the completion.
+
 const MODIFIER = /pub(?:\([^)]*\))?|const|async|unsafe|extern(?:\s+"[^"]*")?/
 const HEADER = new RegExp(`^\\s*((?:(?:${MODIFIER.source})\\s+)*)([pcaux]*)(f?)$`)
 

@@ -13,3 +13,6 @@ export const INDENT_SIZE = 4
 
 /** Codicon `$(chevron-right)` was considered as a replacement, but was too wide. */
 export const BREADCRUMB_SEP = Object.freeze('\u276f')
+
+/** Exactly one space after anything else, which is typed to separate or end the words of a name. */
+export const ENDS_IN_SPACE = /\S $/

@@ -1,4 +1,7 @@
 //! Words that begin a completion and are followed by others, such as a name.
+//!
+//! Keeps completions from competing for the same words: `extract_function.ts` looks for its prefix,
+//! while `match_name.ts` does not combine any of them with the words around it.
 
 /** Extracts a function: `a + b x my sum`. */
 export const EXTRACT_PREFIX = 'x'

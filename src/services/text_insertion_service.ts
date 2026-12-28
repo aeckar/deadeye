@@ -4,19 +4,15 @@ import {
     CompletionAction,
     CompletionContext,
     CompletionStrategy,
+    CursorEdit,
 } from '@/schema/completions'
-import { findEdit, KeyEdit, keyEdits, LineEdit } from '@/schema/key_edits'
 import DocumentInfoService from '@/services/document_info_service'
 import LanguageInfoService from '@/services/language_info_service'
-import LineLimitService from '@/services/line_limit_service'
-import { bracketRules } from '@/utils/bracket_keys'
-import { INDENT_SIZE } from '@/utils/constants'
 import { enqueueKey } from '@/utils/key_queue'
 import { DocumentContext } from '@/utils/vscode'
 import {
     CodeAction,
     commands,
-    EndOfLine,
     ExtensionContext,
     extensions,
     Hover,
@@ -24,64 +20,12 @@ import {
     Position,
     Selection,
     SnippetString,
-    TextDocument,
     TextEditor,
     ThemeColor,
     window,
     workspace,
     WorkspaceEdit,
 } from 'vscode'
-
-/** An edit made by a rule, and what is needed to revert it. */
-class LastEdit {
-    private version: number
-
-    private constructor(
-        private readonly document: TextDocument,
-        private readonly keyIn: string,
-        private readonly skipsNext: string,
-        private readonly isRevertible: boolean,
-        private cursor: number,
-
-        /** The text before the edit was made. */
-        readonly oldText: string,
-        readonly oldCursor: number,
-    ) {
-        this.version = document.version
-    }
-
-    static newInstance(
-        document: TextDocument,
-        keyIn: string,
-        found: KeyEdit,
-        oldText: string,
-        oldCursor: number,
-    ): LastEdit {
-        const { skipsNext = '', isRevertible = false, cursor } = found
-        return new this(document, keyIn, skipsNext, isRevertible, cursor, oldText, oldCursor)
-    }
-
-    /** Returns true if the document was not changed by anything else since. */
-    isCurrent(document: TextDocument): boolean {
-        return this.document === document && this.version === document.version
-    }
-
-    /** Returns true if this key does nothing if typed directly after the edit. */
-    ignores(keyIn: string): boolean {
-        return this.skipsNext.includes(keyIn)
-    }
-
-    /** Returns true if typing this key directly after the edit reverts it. */
-    isRevertedBy(keyIn: string, cursor: number): boolean {
-        return this.isRevertible && this.keyIn === keyIn && this.cursor === cursor
-    }
-
-    /** Must be called after the key itself is also inserted. */
-    addKey() {
-        this.version = this.document.version
-        this.cursor += this.keyIn.length
-    }
-}
 
 /** How long to wait for another extension in milliseconds, since typing is paused meanwhile. */
 const ACTION_TIMEOUT = 2000
@@ -93,9 +37,6 @@ const ACTION_TIMEOUT = 2000
 class TextInsertionService {
     private static isActive = false
     private static strategy: CompletionStrategy | null = null
-
-    /** The last edit made by a rule, until another key is typed. */
-    private static lastEdit: LastEdit | null = null
 
     private static readonly targetDecoration = window.createTextEditorDecorationType({
         borderColor: new ThemeColor('editorInfo.foreground'),
@@ -113,7 +54,6 @@ class TextInsertionService {
         this.isActive = true
         await DocumentInfoService.start(ctx)
         await LanguageInfoService.start()
-        await LineLimitService.start(ctx)
         ctx.subscriptions.push(
             // Cancel completion on selection change
             window.onDidChangeTextEditorSelection(event => {
@@ -157,17 +97,9 @@ class TextInsertionService {
         }
         const canComplete =
             keyIn.length === 1 && editor.selections.length === 1 && editor.selection.isEmpty
-        if (editor.selections.length === 1 && editor.selection.isEmpty) {
-            if (await this.applyRules(editor, keyIn)) {
-                return
-            }
-        } else {
-            this.lastEdit = null
-        }
         const updated = canComplete && this.updateStrategy(editor, keyIn)
         // replaces selections, closes brackets, and supports multiple cursors
         await commands.executeCommand('default:type', args)
-        this.lastEdit?.addKey()
         if (!updated || !this.strategy) {
             return
         }
@@ -179,100 +111,6 @@ class TextInsertionService {
         }
         const { target, action } = completion
         editor.setDecorations(this.targetDecoration, action ? [action.range, target] : [target])
-    }
-
-    /**
-     * Applies the rules for this key in the current language, before the key is inserted.
-     *
-     * Returns true if the key should not be inserted.
-     */
-    private static async applyRules(editor: TextEditor, keyIn: string): Promise<boolean> {
-        const { document } = editor
-        const last = this.lastEdit
-        this.lastEdit = null
-        try {
-            const docInfo = DocumentInfoService.get(document)
-            if (!docInfo || keyIn.length !== 1) {
-                return false
-            }
-            let isRepeated = false
-            if (last?.isCurrent(document)) {
-                if (last.ignores(keyIn)) {
-                    return true
-                }
-                const cursor = document.offsetAt(editor.selection.active)
-                if (last.isRevertedBy(keyIn, cursor)) {
-                    isRepeated = await this.applyEdits(
-                        editor,
-                        [findEdit(docInfo.text, last.oldText)],
-                        last.oldCursor,
-                    )
-                }
-            }
-            const oldText = docInfo.text
-            const oldCursor = document.offsetAt(editor.selection.active)
-            const limit = LineLimitService.get(document)
-            const { insertSpaces, tabSize } = editor.options
-            const indentSize = typeof tabSize === 'number' ? tabSize : INDENT_SIZE
-            const indent = insertSpaces === false ? '\t' : ' '.repeat(indentSize)
-            const eol = document.eol === EndOfLine.CRLF ? '\r\n' : '\n'
-            const rules = [...(docInfo.langInfo.keys?.rules ?? []), ...bracketRules]
-            const pool = keyEdits(rules, flags => ({
-                ...flags,
-                text: docInfo.text,
-                tokens: docInfo.tokens,
-                scopesAt: offset => docInfo.selectScopes(offset),
-                cursor: document.offsetAt(editor.selection.active),
-                keyIn,
-                limit,
-                indent,
-                eol,
-                isRepeated,
-            }))
-            let undoStopBefore = !isRepeated
-            for (const found of pool) {
-                const { edits, cursor, isMinor } = found
-                undoStopBefore &&= !isMinor
-                if (!(await this.applyEdits(editor, edits, cursor, undoStopBefore))) {
-                    return false
-                }
-                undoStopBefore = false // all are undone at once
-                if (found.skipsKey || found.isRevertible) {
-                    this.lastEdit = LastEdit.newInstance(document, keyIn, found, oldText, oldCursor)
-                }
-                if (found.skipsKey) {
-                    return true
-                }
-            }
-        } catch (e) {
-            log.error(`Exception while applying key rules: ${e}`)
-        }
-        return false
-    }
-
-    /** Returns true if the edits were applied, and the cursor was moved. */
-    private static async applyEdits(
-        editor: TextEditor,
-        edits: readonly LineEdit[],
-        cursor: number,
-        undoStopBefore = true,
-    ): Promise<boolean> {
-        const context = DocumentContext.newInstance(editor.document)
-        if (edits.length !== 0) {
-            const applied = await editor.edit(
-                editBuilder => {
-                    for (const { begin, end, text } of edits) {
-                        editBuilder.replace(context.range(begin, end), text)
-                    }
-                },
-                { undoStopBefore, undoStopAfter: false },
-            )
-            if (!applied) {
-                return false
-            }
-        }
-        editor.selection = context.selection(cursor)
-        return true
     }
 
     /**
@@ -414,11 +252,35 @@ class TextInsertionService {
             return
         }
         try {
-            const { edits, cursor } = action.finish(document.getText(), document.offsetAt(active))
-            await this.applyEdits(editor, edits, cursor, false) // undone at once
+            await this.applyEdits(
+                editor,
+                action.finish(document.getText(), document.offsetAt(active)),
+            )
         } catch (e) {
             log.error(`Exception while finishing code action: ${e}`)
         }
+    }
+
+    /** Applies the edits so that they are undone along with the last one, and moves the cursor. */
+    private static async applyEdits(
+        editor: TextEditor,
+        { edits, cursor }: CursorEdit,
+    ): Promise<void> {
+        const context = DocumentContext.newInstance(editor.document)
+        if (edits.length !== 0) {
+            const applied = await editor.edit(
+                editBuilder => {
+                    for (const { begin, end, text } of edits) {
+                        editBuilder.replace(context.range(begin, end), text)
+                    }
+                },
+                { undoStopBefore: false, undoStopAfter: false },
+            )
+            if (!applied) {
+                return
+            }
+        }
+        editor.selection = context.selection(cursor)
     }
 
     /** Renames the symbol at the cursor, along with every reference to it. */

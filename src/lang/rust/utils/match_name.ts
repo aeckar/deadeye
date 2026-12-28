@@ -1,12 +1,24 @@
-import rustGrammar, { CODE_END } from '@/lang/rust/grammar'
-import { inferType } from '@/lang/rust/infer_type'
-import { COMPLETION_PREFIXES } from '@/lang/rust/prefixes'
-import rustLanguage from '@/lang/rust/syntax'
+//! Combines separate words into a name, formatted according to what it refers to.
+//!
+//! Each function is used by its own completion, listed here from most to least specific:
+//! - `matchItemName`: Types and modules, such as `struct my type`
+//! - `matchName`: Variables, constants, parameters and fields, which may be given a type
+//!   by `infer_type.ts`
+//! - `matchWords`: Names anywhere else
+//!
+//! Since `matchWords` accepts almost any words, its completion must be declared last. It also skips
+//! those in `prefixes.ts`, so that the name of a function to be extracted is left
+//! to `extract_function.ts`.
 import rustScopes from '@/lang/rust/scopes'
+import rustLanguage from '@/lang/rust/syntax'
+import { CODE_END } from '@/lang/rust/utils/extract_function'
+import { inferType } from '@/lang/rust/utils/infer_type'
+import { COMPLETION_PREFIXES } from '@/lang/rust/utils/prefixes'
 import { CompletionContext } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
 import { Token, UnknownTokenKind } from '@/schema/syntax'
 import { toPascalCase, toScreamCase, toSnakeCase } from '@/utils/char_type'
+import { ENDS_IN_SPACE } from '@/utils/constants'
 
 const WORDS = /(?:\p{XID_Continue}+\s+)*\p{XID_Continue}+$/u
 
@@ -142,7 +154,7 @@ export function matchName(
     const isTyped = words.length > 1 && words.at(-1)!.text === 'is' && !left.endsWith(' ')
     if (isTyped) {
         words.pop()
-    } else if (words.length < 2 || !/\S $/.test(left)) {
+    } else if (words.length < 2 || !ENDS_IN_SPACE.test(left)) {
         return undefined
     }
     const chunks = words.map(e => e.text)
@@ -217,7 +229,7 @@ export function matchWords(
 ): WordsMatch | undefined {
     const left = ctx.left().rest()
     if (
-        !/\S $/.test(left) ||
+        !ENDS_IN_SPACE.test(left) ||
         /^\p{XID_Continue}/u.test(ctx.right().rest()) ||
         ctx.inScope(['macroRules', 'procMacro'])
     ) {
@@ -286,7 +298,15 @@ export function matchWords(
             TYPE_BEGIN.has(prevKind) ||
             TYPE_SCOPES.includes(scope?.kind ?? '') ||
             (prevKind === 'FOR' && /\bimpl\b/.test(left)) ||
-            (startIdx > 0 && rustGrammar.isOpenAngle(tokens, startIdx - 1))
+            beginsTypeArgs(prevKind)
+        )
+    }
+
+    /** Unlike type arguments, comparisons have a space before `<` when formatted. */
+    function beginsTypeArgs(prevKind: UnknownTokenKind): boolean {
+        return (
+            prevKind === 'TURBOFISH' ||
+            (prevKind === 'OPEN_ANGLE' && tokens[startIdx - 2]?.end === tokens[startIdx - 1].begin)
         )
     }
 }

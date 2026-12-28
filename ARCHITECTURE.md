@@ -169,19 +169,19 @@ Start each `require` list with `either`. Scopes are looked up by the tokens give
 
 Completion registries are defined in `completions.ts`, permits declaring what completions should be available on every keystroke, given the tokens and scopes found for the document in the context passed to each completion resolver.
 
-A completion may also declare an `action`, which requests an edit from another extension, such as extracting a function using rust-analyzer. Resolvers only describe the action, since it is applied by `TextInsertionService`. If that fails, the shorthand is kept, and a notification names the most likely cause.
+### Code Actions
 
-Languages may also declare **key rules**, defined in `key_edits.ts`, which change what a key does: breaking a line that becomes too long, ending a statement, or adding spaces around a symbol. Each rule is a function from the context of the key to the edits to be made before it is inserted, if any. Rules are applied in order, each to the result of the last. Like completion resolvers, they only describe the edits, which are applied by `TextInsertionService`. The rules in `utils/bracket_keys.ts` come last, and apply to every language.
+A completion may also declare an `action`, which requests an edit from another extension, such as extracting a function using rust-analyzer. Resolvers only describe the action, which is applied by `TextInsertionService`:
 
-Rules that several languages may need are functions in `utils/` that take a configuration, and return the rule for one language. All of them expect a `Grammar`, defined in `grammar.ts`, which specifies the role of each kind of token in expressions.
+1. Check that the extension in `extensionId` is running. If not, nothing is changed.
+2. Replace the shorthand with the snippet, which may be empty.
+3. Request the code actions of the given `kind`, and run the command that `resolver` chooses.
+4. Rename the symbol at the cursor to `name`, if given.
+5. Apply the edits returned by `finish`, if given, which corrects the result and moves the cursor.
 
-- `call_keys.ts`: Moves `.` past the closing bracket if an item cannot begin with it.
-- `list_keys.ts`: Begins the next item of a list, or leaves it.
-- `symbol_keys.ts`: Adds spaces around symbols.
+If step 3 fails, the shorthand is restored. Whenever a completion is not applied, a notification names the most likely cause, and its trigger is typed as usual. Failures in the last two steps are only logged, since the code action was already applied.
 
-These should not depend on tokens, scopes, or formatting that only one language has. If a language has exceptions, it should handle them in its own rule first, as `break_line.ts` does for lists in Rust.
-
-Rules should follow the formatter of the language, so that formatting the file afterward changes as little as possible. The maximum length of a line is found by `LineLimitService`, from the configuration file of the formatter or else the first of `editor.rulers`. If a rule may guess wrong, its edit should be revertible by typing the same key again.
+### Dependencies
 
 ```mermaid
 %%{init: {'flowchart': {'defaultRenderer': 'elk'}}}%%
@@ -234,6 +234,16 @@ Service classes can also contain static mutable fields to be used by the various
 
 Files declaring services end in `_service.ts` to explicitly differentiate some from the objects they manipulate. The service class declared in each of these files is the default export. These files may also contain utilities and other classes that are tightly coupled to the service (e.g. `IntervalTree` for `IntervalTreeService`).
 
+### Text Insertion
+
+`TextInsertionService` handles one key at a time, in the order they were typed (`key_queue.ts`), since the document is outdated until the edit made by the last key is applied. For each key:
+
+1. If it triggers the pending completion, the completion is applied and the key is not inserted.
+2. Completions are resolved as if the key were already inserted. The first match becomes the pending completion, and its target is highlighted.
+3. The key is inserted by VS Code. If the match has no trigger, it is applied right away.
+
+Step 2 is skipped if there is a selection or more than one cursor. Because of it, a completion that matches almost anything must be declared last.
+
 ## `test/` — Unit Tests
 
 The testing suite relies on VS Code's extension testing runner (`@vscode/test-electron`) to execute tests inside an actual instance of the editor environment.
@@ -246,18 +256,12 @@ Tests are organized by language, then by subject.
 
 - `test/` (top level): tests that involve more than one language or the editor itself.
     - `editing.test.ts`: Typing and deletion in an actual editor. Reserved for behavior that depends on VS Code, since it is slow.
-    - `bracket_keys.test.ts`: Rules for brackets, which apply to every language.
-    - `shared_keys.test.ts`: Rules shared between languages, applied to one other than Rust.
-    - `type_keys.ts`: Simulates typing with every rule, without opening an editor.
 - `test/<lang>/`: tests for one language, named after the file they cover in `lang/<lang>/`.
     - `syntax.test.ts`: Tokens produced by `syntax.ts`.
     - `scopes.test.ts`: Scopes produced by `scopes.ts`.
     - `completions.test.ts`: Completions resolved from `completions.ts`, against documents that are never opened.
-    - `break_line.test.ts`: Lines broken by `break_line.ts`, compared to the output of Rustfmt.
-    - `end_statement.test.ts`: Statements ended by `end_statement.ts`.
-    - `spacing.test.ts`: Spaces added by `spacing.ts`.
     - `extract_target.test.ts`: Targets extracted by `extract_target.ts`.
-    - `extract_function.test.ts`: Commands chosen by `extract_function.ts`.
+    - `extract_function.test.ts`: Commands chosen by `extract_function.ts`, and corrections to their result.
 
 When writing unit tests, favor testing `Tape` parsing logic and scope resolution over simulating user input streams, since unit-level cursor assertions execute significantly faster and yield clearer stack traces.
 
@@ -267,7 +271,17 @@ Declares the completion registry, `Language`, and scope registry for each suppor
 
 This directory may contain domain-specific utilities to be used by any of the three schema implementations.
 
-In Rust, separate words are combined into a name wherever one can be used. Words that begin another completion, such as `x` in `a + b x my sum`, must be listed in `prefixes.ts` to be excluded.
+For Rust, these are:
+
+| Files                                               | Purpose                                                       |
+| :-------------------------------------------------- | :------------------------------------------------------------ |
+| `syntax.ts`, `scopes.ts`, `completions.ts`          | Configurations for each schema                                |
+| `match_header.ts`, `match_name.ts`, `infer_type.ts` | Matching of function headers, names and types                 |
+| `extract_target.ts`                                 | The expression before a postfix completion                    |
+| `extract_function.ts`                               | Function extraction, and everything specific to rust-analyzer |
+| `prefixes.ts`                                       | Words that begin a completion                                 |
+
+Separate words are combined into a name wherever one can be used. Words that begin another completion, such as `x` in `a + b x my sum`, must be listed in `prefixes.ts` to be excluded.
 
 ## `utils/` — Domain-Agnostic Utilities
 

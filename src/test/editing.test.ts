@@ -1,23 +1,16 @@
 import { ActionFinisher, Completion } from '@/schema/completions'
-import LanguageInfoService from '@/services/language_info_service'
-import LineLimitService from '@/services/line_limit_service'
 import TextInsertionService from '@/services/text_insertion_service'
 import * as assert from 'assert'
-import { mkdtemp } from 'fs/promises'
-import { tmpdir } from 'os'
-import { join } from 'path'
 import {
     CodeAction,
     CodeActionKind,
     commands,
-    ConfigurationTarget,
     extensions,
     languages,
     MarkdownString,
     Range,
     Selection,
     TextEditor,
-    Uri,
     window,
     workspace,
 } from 'vscode'
@@ -38,14 +31,6 @@ async function open(marked: string, language = 'rust'): Promise<TextEditor> {
 /** Waits for the edits and selection changes of the last command to arrive. */
 async function settle(): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 60))
-}
-
-/** Waits for the condition to be met, for up to 2 seconds. */
-async function waitUntil(condition: () => boolean): Promise<void> {
-    const deadline = Date.now() + 2000
-    do {
-        await settle()
-    } while (!condition() && Date.now() < deadline)
 }
 
 /** Returns the text with `|` at the cursor. */
@@ -234,36 +219,6 @@ suite('Editing', () => {
         assert.strictEqual(await type('|', 'x '), 'extern "C|" ')
     })
 
-    test('two spaces begin the next item, unless they complete a shorthand', async function () {
-        if (!canType) {
-            this.skip()
-        }
-        for (const [src, keys, expected] of [
-            ['struct A {\n    b: u8|\n}', '  c', 'struct A {\n    b: u8,\n    c|\n}'],
-            [
-                'fn f() {\n    g(\n        a|\n    );\n}',
-                '  ',
-                'fn f() {\n    g(\n        a,\n        |\n    );\n}',
-            ],
-            ['struct A {\n    b: u8|\n}', '   ', 'struct A {\n    b: u8,\n}\n\n|'],
-            ['struct A {\n    |\n}', 'first name  ', 'struct A {\n    first_name: Type|\n}'],
-            [
-                'fn f() {\n    g(\n        |\n    );\n}',
-                'if  ',
-                'fn f() {\n    g(\n        if | {}\n    );\n}',
-            ],
-        ]) {
-            assert.strictEqual(await type(src, keys), expected)
-        }
-        const editor = await open('struct A {\n    b: u8|\n}')
-        await commands.executeCommand('type', { text: ' ' })
-        await commands.executeCommand('type', { text: ' ' })
-        await settle()
-        await commands.executeCommand('undo')
-        await settle()
-        assert.strictEqual(read(editor), 'struct A {\n    b: u8 |\n}')
-    })
-
     test('the shorthand is restored if a refactoring is unavailable', async function () {
         if (!canType) {
             this.skip()
@@ -272,134 +227,17 @@ suite('Editing', () => {
         assert.strictEqual(await type(src, 'x c d  '), 'fn f() { let x = a + b x c d  |; }')
     })
 
-    test('long lines are broken while typing, and all at once undone', async function () {
-        if (!canType) {
-            this.skip()
-        }
-        const args =
-            'first_argument, second_argument, third_argument, fourth_argument, fifth_argument'
-        const src = `fn f() {\n    let x = foo(${args}|);\n}`
-        const broken = `fn f() {\n    let x = foo(\n        ${args.replaceAll(', ', ',\n        ')}`
-        const editor = await open(src)
-        await setRulers([90])
-        try {
-            for (const text of ', a') {
-                await commands.executeCommand('type', { text })
-                await settle()
-            }
-            assert.strictEqual(read(editor), `${broken},\n        a|\n    );\n}`)
-            await commands.executeCommand('type', { text: ')' })
-            await settle()
-            assert.strictEqual(read(editor), `${broken},\n        a,\n    )|;\n}`)
-
-            for (let count = 0; count < 10 && read(editor) !== src; ++count) {
-                await commands.executeCommand('undo')
-                await settle()
-            }
-            assert.strictEqual(read(editor), src)
-            await commands.executeCommand('type', { text: ',' })
-            await settle()
-            assert.strictEqual(read(editor), `${broken},\n        |\n    );\n}`)
-        } finally {
-            await setRulers(undefined)
-        }
-    })
-
-    test('closing brackets are not inserted twice after a line is broken', async function () {
-        if (!canType) {
-            this.skip()
-        }
-        await setRulers([60])
-        try {
-            for (const [keys, expected] of [
-                [
-                    'return Err(Error::new("one two three four five six seven, eight"))',
-                    'return Err(Error::new(\n        "one two three four five six seven, eight",\n    ))|',
-                ],
-                [
-                    'let a_very_long_variable_name: Number = first(second(a, b), c)',
-                    'let a_very_long_variable_name: Number =\n        first(second(a, b), c)|',
-                ],
-                [
-                    'let x = "one two three four five six seven eight nine ten \\" a"',
-                    'let x = "one two three four five six seven eight nine \\\n             ten \\" a"|',
-                ],
-            ]) {
-                const editor = await open('fn f() {\n    |\n}')
-                await Promise.all([...keys].map(e => commands.executeCommand('type', { text: e })))
-                await settle()
-                assert.strictEqual(read(editor), `fn f() {\n    ${expected}\n}`)
-            }
-        } finally {
-            await setRulers(undefined)
-        }
-    })
-
-    test('statements are ended by a semicolon, and all at once undone', async function () {
-        if (!canType) {
-            this.skip()
-        }
-        const src = 'fn f() {\n    let x = a(\n        b(c|),\n    )\n}'
-        const expected = 'fn f() {\n    let x = a(\n        b(c),\n    );\n    |\n}'
-        const editor = await open(src)
-        await commands.executeCommand('type', { text: ';' })
-        await settle()
-        assert.strictEqual(read(editor), expected)
-        await commands.executeCommand('undo')
-        await settle()
-        assert.strictEqual(editor.document.getText(), src.replace('|', ''))
-        assert.strictEqual(await typeAtOnce(src, ';\nd'), expected.replace('|', 'd|'))
-        assert.strictEqual(
-            await typeAtOnce('fn f() { let x = [0|] }', ';2'),
-            'fn f() { let x = [0; 2|] }',
-        )
-    })
-
-    test('a key typed again reverts what it did', async function () {
-        if (!canType) {
-            this.skip()
-        }
-        for (const [src, keys, expected] of [
-            ['fn f() { g(a|, b) }', ';;', 'fn f() { g(a;|, b) }'],
-            ['fn f() {\n    let x = [0|]\n}', ';;', 'fn f() {\n    let x = [0];\n    |\n}'],
-            ['fn f() { let (a, |) = b; }', '..', 'fn f() { let (a, ..|) = b; }'],
-            ['fn f() { a.iter(|); }', '.b', 'fn f() { a.iter().b|; }'],
-            ['fn f() { a.drain(|); }', '..', 'fn f() { a.drain(..|); }'],
-            ['fn f() { g(a, |).h(); }', '.i', 'fn f() { g(a)\n    .i|\n    .h(); }'],
-        ]) {
-            assert.strictEqual(await type(src, keys), expected)
-            assert.strictEqual(await typeAtOnce(src, keys), expected)
-        }
-    })
-
-    test('spaces are added around symbols', async function () {
-        if (!canType) {
-            this.skip()
-        }
-        for (const [src, keys, expected] of [
-            ['fn f() { | }', 'x==y&&z', 'fn f() { x == y && z| }'],
-            ['fn f() { | }', 'x="a"', 'fn f() { x = "a"| }'],
-            ['fn f() { | }', 'x=g(a,b)', 'fn f() { x = g(a, b)| }'],
-            ['fn f() { | }', 'S{a}', 'fn f() { S { a }| }'],
-            ['fn f() { g|; }', '( a', 'fn f() { g(\n    a|\n); }'],
-        ]) {
-            assert.strictEqual(await type(src, keys), expected)
-            assert.strictEqual(await typeAtOnce(src, keys), expected)
-        }
-    })
-
     test('names are combined by a second space', async function () {
         if (!canType) {
             this.skip()
         }
         for (const [src, keys, expected] of [
             ['fn f() { a| }', '.one two three  ', 'fn f() { a.one_two_three| }'],
-            ['fn f() { g(a|) }', ',my arg  ', 'fn f() { g(a, my_arg|) }'],
-            // the first two spaces combine the words, and the others begin the next item
+            ['fn f() { g(a|) }', ', my arg  ', 'fn f() { g(a, my_arg|) }'],
             [
                 'fn f() {\n    g(\n        a,\n        |\n    )\n}',
-                'my arg    b',
-                'fn f() {\n    g(\n        a,\n        my_arg,\n        b|\n    )\n}',
+                'my arg  ',
+                'fn f() {\n    g(\n        a,\n        my_arg|\n    )\n}',
             ],
         ]) {
             assert.strictEqual(await type(src, keys), expected)
@@ -513,30 +351,8 @@ suite('Editing', () => {
         for (const [keys, expected] of [
             ['struct my type  a', 'struct MyType {\n    a|\n}'],
             ['mod my mod  ', 'mod my_mod {\n    |\n}'],
-            ['pub struct my type;', 'pub struct MyType;\n\n|'],
         ]) {
             assert.strictEqual(await typeAtOnce('|', keys), expected)
-        }
-    })
-
-    test('blocks after a split condition are closed', async function () {
-        if (!canType) {
-            this.skip()
-        }
-        const src = 'fn f() {\n    if a\n        && b|\n}'
-        assert.strictEqual(await type(src, ' {'), 'fn f() {\n    if a\n        && b\n    {|}\n}')
-    })
-
-    test('long lines are not broken without a limit', async function () {
-        if (!canType) {
-            this.skip()
-        }
-        await setRulers([])
-        try {
-            const src = `fn f() {\n    let x = foo(${'long_argument, '.repeat(12)}a|);\n}`
-            assert.strictEqual(await type(src, ', b'), src.replace('|', ', b|'))
-        } finally {
-            await setRulers(undefined)
         }
     })
 
@@ -546,7 +362,7 @@ suite('Editing', () => {
         }
         const src = 'fn f(\n    a: u8|\n) {}'
         assert.strictEqual(
-            await type(src, ', first name is '),
+            await type(src, ',\nfirst name is '),
             'fn f(\n    a: u8,\n    first_name: Type|\n) {}',
         )
         const editor = await open(src)
@@ -555,37 +371,4 @@ suite('Editing', () => {
         await settle()
         assert.strictEqual(read(editor), src)
     })
-
-    test('the limit is read from the nearest configuration file', async () => {
-        await LanguageInfoService.start()
-        const root = Uri.file(await mkdtemp(join(tmpdir(), 'deadeye-')))
-        try {
-            const write = (path: string, contents: string): Thenable<void> =>
-                workspace.fs.writeFile(Uri.joinPath(root, path), new TextEncoder().encode(contents))
-            await write('rustfmt.toml', 'max_width = 70')
-            await write('a/b.rs', '')
-            await write('c/.rustfmt.toml', 'max_width = 50')
-            await write('c/b.rs', '')
-            await write('d/rustfmt.toml', 'edition = "2021"')
-            await write('d/b.rs', '')
-            await setRulers([33])
-            for (const [path, expected] of [
-                ['a/b.rs', 70],
-                ['c/b.rs', 50],
-                ['d/b.rs', 33],
-            ] as const) {
-                const document = await workspace.openTextDocument(Uri.joinPath(root, path))
-                LineLimitService.get(document)
-                await waitUntil(() => LineLimitService.get(document) === expected)
-                assert.strictEqual(LineLimitService.get(document), expected, path)
-            }
-        } finally {
-            await setRulers(undefined)
-            await workspace.fs.delete(root, { recursive: true })
-        }
-    })
 })
-
-async function setRulers(rulers: readonly number[] | undefined): Promise<void> {
-    await workspace.getConfiguration('editor').update('rulers', rulers, ConfigurationTarget.Global)
-}

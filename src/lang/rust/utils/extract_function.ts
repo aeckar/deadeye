@@ -1,8 +1,15 @@
-import { CODE_END } from '@/lang/rust/grammar'
-import { EXTRACT_PREFIX } from '@/lang/rust/prefixes'
+//! Moves code to a new function using rust-analyzer, given a shorthand such as `a * b x my name`.
+//!
+//! Used by the extraction completion in two phases:
+//! 1. While typing, `functionNameBefore` finds the shorthand and `extractableRange` finds the code.
+//!    Both are passed to `extractFunctionAction`, which only describes the request.
+//! 2. Once triggered, `TextInsertionService` sends the request. It calls `extractFunctionCommand`
+//!    to choose from the response, and `finishFunction` to correct the result.
+//!
+//! The `x` is declared in `prefixes.ts`, so that `match_name.ts` does not combine it with the name.
+import { EXTRACT_PREFIX } from '@/lang/rust/utils/prefixes'
 import rustScopes from '@/lang/rust/scopes'
-import { CompletionActionConfig, CompletionContext } from '@/schema/completions'
-import { CursorEdit } from '@/schema/key_edits'
+import { CompletionActionConfig, CompletionContext, CursorEdit } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
 import { Token } from '@/schema/syntax'
 import Tape from '@/tape'
@@ -21,6 +28,29 @@ const EXTRACTABLE = [
     'whileLoop',
     'forLoop',
 ] as const
+
+/** Tokens that can end an expression or statement. */
+export const CODE_END: readonly string[] = [
+    'ID',
+    'RAW_IDENT',
+    'SELF',
+    'TRUE',
+    'FALSE',
+    'AWAIT',
+    'INTEGER',
+    'FLOAT',
+    'STRING',
+    'BYTE_STRING',
+    'RAW_STRING',
+    'RAW_BYTE_STRING',
+    'CHAR',
+    'BYTE_CHAR',
+    'CLOSE_PAREN',
+    'CLOSE_BRAC',
+    'CLOSE_CURLY',
+    'QMARK',
+    'SEMICOLON',
+]
 
 /** The words after `x`. The first must be a valid name, but the others may be digits. */
 const NAME = /^\s+[\p{XID_Start}_]\p{XID_Continue}*(?:\s+\p{XID_Continue}+)*$/u
