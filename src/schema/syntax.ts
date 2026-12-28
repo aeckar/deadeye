@@ -266,6 +266,7 @@ export class Token extends Span {
         return this.isBracket() && (this.bracketHash & 1) === 1
     }
 
+    /** Returns true if this is `<` or `>`, which may be a comparison, unlike other brackets. */
     isAngleBracket(): boolean {
         return this.bracketHash === ANGLE_HASH || this.bracketHash === ~ANGLE_HASH
     }

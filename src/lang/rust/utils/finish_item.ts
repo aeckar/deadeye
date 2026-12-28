@@ -21,6 +21,14 @@ const LIST_SCOPES: ReadonlySet<string | undefined> = new Set([
 /**
  * Returns the edit that adds a comma after the item at the cursor in the nearest list, or
  * `undefined` if `,` should be typed as usual, such as if the cursor is already there.
+ *
+ * Called by the completion for `,`:
+ * 1. {@link CodeView} is used to move out of brackets until reaching those of a list
+ * 2. {@link joinWords} combines separate words before the cursor
+ * 3. {@link EditBuilder} adds the comma and places the cursor
+ *
+ * The counterpart for `;` is `finishStatement` in `finish_statement.ts`. Unlike its rules, the
+ * helpers here do not call each other across blocks, so they are nested functions, not a class.
  */
 export function finishItem(
     ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
@@ -70,6 +78,7 @@ export function finishItem(
         return depth < 0
     }
 
+    /** Returns true if these brackets contain items that are separated by commas. */
     function isList(openIdx: number): boolean {
         const prevKind = code.kindAt(openIdx - 1)
         switch (code.kindAt(openIdx)) {

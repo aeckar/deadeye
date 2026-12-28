@@ -1,4 +1,4 @@
-//! Finds the brackets, statements and list items around the cursor, including in unfinished code.
+//! Finds the brackets and statements around the cursor, including in unfinished code.
 //!
 //! Used by both keys that finish code: `finish_statement.ts` for `;`, and `finish_item.ts` for `,`.
 //! Only the code near the cursor is read, and only once either key is typed.
@@ -61,11 +61,17 @@ const GROUP_SCOPES: ReadonlySet<string | undefined> = new Set([
 const MODIFIERS =
     /(?:#\[[^\]\n]*\][ \t]*(?=[^\s/]))*(?:pub(?:\s*\([^)]*\))?\s+)?(?:'\p{XID_Continue}+\s*:\s*)?(?:(?:const|async|unsafe|extern(?:\s*"[^"]*")?)\s+(?=(?:const|async|unsafe|extern|fn|trait|impl|mod)\b))*/uy
 
-/** A statement, item or match arm, as indices of tokens. */
+/**
+ * A statement, item or match arm, as indices of tokens.
+ *
+ * Found by {@link CodeView.statementAt}, so that the rules for `;` do not each need to look for
+ * where a statement begins and ends.
+ */
 export type Statement = {
     /** The `{` that directly contains this, or -1 if at the top level. */
     readonly blockIdx: number
 
+    /** The first token, including any modifiers, and attributes in the same line. */
     readonly startIdx: number
 
     /** Excludes the semicolon or comma, and any comment after it. */
@@ -79,12 +85,30 @@ export type Statement = {
 
     /** The first token that is not a modifier, such as `fn` in `pub async fn`. */
     readonly headIdx: number
+    /** The kind of the token at {@link Statement.headIdx}, which most rules depend on. */
     readonly kind: UnknownTokenKind
 }
 
+/**
+ * A read-only view of the code as it was before the key was typed, with queries that also work on
+ * unfinished code.
+ *
+ * Needed since only some brackets have a {@link Scope}, and an unfinished declaration may not have
+ * one yet. This reads the tokens instead, and only uses scopes to tell what brackets are for.
+ *
+ * Created for each key press by `finishStatement`, `skipSpace` and `finishItem`, which make their
+ * changes using `EditBuilder`. Tokens are referred to by index, where -1 means there is none.
+ *
+ * Builds on:
+ * - {@link Token.findCloseBracket} to match brackets
+ * - {@link splitBrackets} for angle brackets that share a token, such as `>>`
+ * - {@link OPERAND_KINDS} to tell comparisons apart from type arguments
+ */
 class CodeView {
     private constructor(
+        /** The entire document. */
         readonly text: string,
+        /** Every token in the document, in order. */
         readonly tokens: readonly Token[],
 
         /** The offset of the cursor before the key is typed. */
@@ -93,9 +117,11 @@ class CodeView {
         /** The first token that begins at or after the cursor. */
         readonly nextIdx: number,
 
+        /** The scopes around the cursor, from farthest to nearest. */
         private readonly scopes: readonly Scope<RustScopeKind>[],
     ) {}
 
+    /** The key is left out of {@link CodeView.cursor}, since it is not part of any token yet. */
     static newInstance(ctx: CompletionContext<RustScopeKind>): CodeView {
         const { document, text, tokens } = ctx.docInfo
         const cursor = document.offsetAt(ctx.cursor.translate(0, -ctx.keyIn.length))
@@ -125,6 +151,7 @@ class CodeView {
         return this.tokens[idx]?.kind
     }
 
+    /** Returns the source text of the token. */
     textAt(idx: number): string {
         return this.text.slice(this.tokens[idx].begin, this.tokens[idx].end)
     }
@@ -146,11 +173,16 @@ class CodeView {
         return tok !== undefined && tok.isCloseBracket() && !tok.isAngleBracket()
     }
 
+    /** Returns true if this is a line or block comment. */
     isComment(idx: number): boolean {
         return (TRIVIA as readonly (string | undefined)[]).includes(this.kindAt(idx))
     }
 
-    /** Returns the bracket that closes or opens the given one, or -1 if there is none. */
+    /**
+     * Returns the bracket that closes or opens the given one, or -1 if there is none.
+     *
+     * @see {@link Token.findCloseBracket}
+     */
     matchOf(bracketIdx: number): number {
         const tok = this.tokens[bracketIdx]
         return tok.isOpenBracket()
@@ -174,7 +206,11 @@ class CodeView {
         return -1
     }
 
-    /** Returns the scope of the code in these brackets, which must be around the cursor. */
+    /**
+     * Returns the scope of the code in these brackets, which must be around the cursor.
+     *
+     * Tells apart curly brackets, such as those of a `match` and a struct literal.
+     */
     scopeIn(openIdx: number): RustScopeKind | undefined {
         const begin = this.tokens[openIdx]?.end
         return this.scopes.find(e => e.begin === begin)?.kind
@@ -197,6 +233,11 @@ class CodeView {
         return this.kindAt(openIdx) === 'OPEN_BRAC' && this.kindAt(hashIdx) === 'HASH'
     }
 
+    /**
+     * Returns true if an operand may end with this token, so that an index or operator can follow.
+     *
+     * @see {@link OPERAND_KINDS}
+     */
     isOperandEnd(idx: number): boolean {
         return OPERAND_KINDS.has(this.kindAt(idx) ?? 'UNKNOWN')
     }
@@ -237,11 +278,16 @@ class CodeView {
         return outer + (outer.includes('\t') ? '\t' : ' '.repeat(INDENT_SIZE))
     }
 
+    /** Returns true if there is no line break between the two offsets. */
     isSameLine(begin: number, end: number): boolean {
         return !this.text.slice(begin, end).includes('\n')
     }
 
-    /** Returns true if a statement or item directly inside of the given bracket begins here. */
+    /**
+     * Returns true if a statement or item directly inside of the given bracket begins here.
+     *
+     * The indentation is used if there is no `;` or `,` yet.
+     */
     isBoundary(idx: number, openIdx: number): boolean {
         const prevKind = this.kindAt(idx - 1)
         if (prevKind === 'SEMICOLON' || (prevKind === 'COMMA' && this.isArms(openIdx))) {
@@ -260,7 +306,13 @@ class CodeView {
         return this.indentAt(begin).length <= base
     }
 
-    /** Returns the statement around the token, which may be in any number of brackets. */
+    /**
+     * Returns the statement around the token, which may be in any number of brackets.
+     *
+     * Returns `undefined` if a bracket in it is missing.
+     *
+     * @see {@link Statement}
+     */
     statementAt(idx: number): Statement | undefined {
         const { tokens } = this
         let anchorIdx = this.isClose(idx) ? this.matchOf(idx) : idx
@@ -340,11 +392,14 @@ class CodeView {
         return -1
     }
 
-    /** Returns true if these are the brackets of a `match`. */
+    /**
+     * Returns true if these are the brackets of a `match`, where `,` ends each arm instead of `;`.
+     */
     isArms(openIdx: number): boolean {
         return openIdx !== -1 && this.scopeIn(openIdx) === 'match'
     }
 
+    /** Returns true if only whitespace comes before the token in its line. */
     private startsLine(idx: number): boolean {
         const { begin } = this.tokens[idx]
         return this.text.slice(this.text.lastIndexOf('\n', begin - 1) + 1, begin).trim() === ''

@@ -2,7 +2,17 @@
 import { CursorEdit, LineEdit } from '@/schema/completions'
 import { EndOfLine, TextDocument } from 'vscode'
 
-/** Collects edits using offsets from before any of them is applied. */
+/**
+ * Collects edits using offsets from before any of them is applied, to produce a {@link CursorEdit}.
+ *
+ * Needed by completions that change several places at once, such as those for `;` and `,`, since
+ * a snippet only replaces one range, and VS Code changes its indentation.
+ *
+ * This works out where the edits move the cursor, and uses the line separator of the document.
+ * The result is given as `Completion.edit`, which `TextInsertionService` applies as one undo step.
+ *
+ * @see {@link LineEdit}
+ */
 class EditBuilder {
     private readonly edits: LineEdit[] = []
 
@@ -22,7 +32,11 @@ class EditBuilder {
         }
     }
 
-    /** Replaces one last range, and places the cursor between the two strings. */
+    /**
+     * Replaces one last range, and places the cursor between the two strings.
+     *
+     * This may only be called once.
+     */
     finish(begin: number, end: number, before: string, after: string = ''): CursorEdit {
         let cursor = begin + before.replaceAll('\n', this.eol).length
         for (const edit of this.edits) {

@@ -3,13 +3,14 @@
 //! Used by the completion for `;`. Finds the code using `code_view.ts`, and joins separate words
 //! before the cursor using `match_name.ts`.
 //!
-//! Each function below handles one kind of code, and moves the cursor to one of the following:
+//! Each method of `StatementFinisher` handles one kind of code, and moves the cursor to one of the
+//! following:
 //! - The next part of a declaration, such as the parameters after the name of a function
 //! - The block of a declaration or expression, which is added if missing
 //! - A new line, either after the statement or after the block that it returns from
 //!
-//! Symbols that are added for the next part are removed again if it is left empty. This way, `;` can
-//! be typed repeatedly without keeping track of the last key.
+//! Symbols that are added for the next part are removed again if it is left empty. This way, `;`
+//! can be typed repeatedly without keeping track of the last key.
 import rustScopes from '@/lang/rust/scopes'
 import CodeView, { Statement } from '@/lang/rust/utils/code_view'
 import { joinWords } from '@/lang/rust/utils/match_name'
@@ -18,6 +19,7 @@ import { ScopeKind } from '@/schema/scopes'
 import { Token, UnknownTokenKind } from '@/schema/syntax'
 import EditBuilder from '@/utils/edits'
 
+/** A set of token kinds, used to group those that are treated the same way. */
 type KindSet = ReadonlySet<UnknownTokenKind>
 
 /** Declarations that end with a block, aside from functions. */
@@ -37,11 +39,13 @@ const BODILESS_KINDS: KindSet = new Set(['STRUCT', 'MOD'])
 
 /** Keywords that a block must follow, either directly or after an expression. */
 const HEADER_KINDS: KindSet = new Set(['IF', 'WHILE', 'MATCH', 'FOR', 'LOOP', 'ELSE', 'UNSAFE'])
+/** The {@link HEADER_KINDS} that a block directly follows, without a condition or alike. */
 const EMPTY_HEADER_KINDS: KindSet = new Set(['LOOP', 'ELSE', 'UNSAFE'])
 
 /** Statements that do not need a semicolon if they end with a block. */
 const BLOCK_KINDS: KindSet = new Set([...ITEM_KINDS, ...HEADER_KINDS, 'FN', 'OPEN_CURLY'])
 
+/** Statements that leave their block, so `;` moves the cursor out after the last one. */
 const JUMP_KINDS: KindSet = new Set(['RETURN', 'BREAK', 'CONTINUE'])
 
 /** Statements that never have a value. */
@@ -57,6 +61,7 @@ const VOID_KINDS: KindSet = new Set([
     'HASH',
 ])
 
+/** Matches `=` and operators such as `+=`. */
 const ASSIGN_KIND = /^(?:EQUALS|[A-Z]+_ASSIGN)$/
 
 /** Tokens after a `:` that is missing a type or value. */
@@ -86,15 +91,25 @@ const VALUE_MACROS: ReadonlySet<string> = new Set(['vec', 'format', 'matches', '
 
 /**
  * What an expression is written for:
- * - `effect`: Something it does, such as an assignment. Also used for anything else without a value.
+ * - `effect`: Something it does, such as an assignment. Also used for anything else without a
+ *   value.
  * - `call`: Either, since the result may not be needed.
  * - `value`: Only its value, so it does nothing as a statement.
+ *
+ * @see {@link StatementFinisher.purposeOf}
  */
 type Purpose = 'effect' | 'call' | 'value'
 
 /**
  * Returns the edit that finishes the code at the cursor, or `undefined` if `;` should be typed
  * as usual, such as in a string or if a bracket is missing.
+ *
+ * Called by the completion for `;`, which applies the result instead of typing the key:
+ * 1. {@link CodeView} reads the code as it was before the key
+ * 2. {@link joinWords} combines separate words, which is queued in an {@link EditBuilder}
+ * 3. {@link StatementFinisher} queues the remaining edits and places the cursor
+ *
+ * The counterpart for `,` is `finishItem` in `finish_item.ts`.
  */
 export function finishStatement(
     ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
@@ -114,6 +129,9 @@ export function finishStatement(
 /**
  * Returns an edit that changes nothing, to be applied instead of a space, if `;` already added one
  * directly before the cursor. This way, `[u8; 4]` can still be typed as usual.
+ *
+ * Called by the same completion as {@link finishStatement}, since that is what adds the space after
+ * `;` in an array, `->`, `=>` and `in`.
  */
 export function skipSpace(
     ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
@@ -131,6 +149,21 @@ export function skipSpace(
     return isAdded && tokens[nextIdx - 1].end === cursor - 1 ? { edits: [], cursor } : undefined
 }
 
+/**
+ * Decides what `;` does at the cursor. Created by {@link finishStatement} for a single key press.
+ *
+ * The rules share the same code, edits and brackets, and call each other, such as when leaving
+ * several blocks at once. A class holds these, so that they are not passed to every rule.
+ *
+ * Relationships:
+ * - {@link CodeView} answers questions about the existing code, and never changes it
+ * - {@link EditBuilder} collects the changes, so that they are applied all at once
+ * - {@link Statement} is what most rules work on, as found by {@link CodeView.statementAt}
+ *
+ * Tokens are referred to by index, where -1 means there is none.
+ *
+ * @see {@link StatementFinisher.finish} for the order of the rules
+ */
 class StatementFinisher {
     private constructor(
         private readonly code: CodeView,
@@ -143,6 +176,12 @@ class StatementFinisher {
         private readonly blockIdx: number,
     ) {}
 
+    /**
+     * Separates the brackets around the cursor into those that are part of the statement, and the
+     * block that contains it.
+     *
+     * @see {@link CodeView.isGroup}
+     */
     static newInstance(code: CodeView, edits: EditBuilder): StatementFinisher {
         const groups: number[] = []
         let blockIdx = code.openBefore(code.nextIdx)
@@ -153,6 +192,21 @@ class StatementFinisher {
         return new this(code, edits, groups, blockIdx)
     }
 
+    /**
+     * Applies the first rule that matches, in the following order:
+     * 1. An array with a single item is given a length: {@link finishLength}
+     * 2. A blank line leaves its block: {@link finishBlock}
+     * 3. A field or variant ends the `struct` or `enum` around it: {@link leave}
+     * 4. Before its body, a function or declaration moves on to its next part:
+     *    {@link finishSignature} and {@link finishDeclaration}
+     * 5. A match arm is given `=>`, or a block after it
+     * 6. A closure or condition is given a block: {@link finishClosure} and {@link finishHeader}
+     * 7. Anything else is ended as a statement: {@link end}
+     *
+     * The order matters, since the last rule would accept most of the earlier cases. A rule may
+     * also queue an edit without matching, which a later one then applies. If this
+     * returns `undefined`, every queued edit is discarded.
+     */
     finish(): CursorEdit | undefined {
         const { code, groups, blockIdx } = this
         const { tokens } = code
@@ -215,7 +269,11 @@ class StatementFinisher {
         return this.end(found, valueIdx)
     }
 
-    /** Returns a token of the statement at the cursor, or -1 if there is none in this line. */
+    /**
+     * Returns a token of the statement at the cursor, or -1 if there is none in this line.
+     *
+     * {@link CodeView.statementAt} finds the rest of the statement from it.
+     */
     private anchorAtCursor(): number {
         const { code, blockIdx } = this
         const { tokens, cursor, nextIdx } = code
@@ -230,7 +288,11 @@ class StatementFinisher {
         return next && !code.isClose(nextIdx) && code.isSameLine(cursor, next.begin) ? nextIdx : -1
     }
 
-    /** Begins the length of an array with a single item, or removes it if already begun. */
+    /**
+     * Begins the length of an array with a single item, or removes it if already begun.
+     *
+     * A removal is only queued, so that a later rule also ends the statement.
+     */
     private finishLength(openIdx: number): CursorEdit | undefined {
         const { code, edits } = this
         const { tokens } = code
@@ -255,7 +317,14 @@ class StatementFinisher {
         return undefined
     }
 
-    /** Moves from the name of a function to its parameters, then its return type, then its body. */
+    /**
+     * Moves from the name of a function to its parameters, then its return type, then its body.
+     *
+     * The next part is chosen by where the cursor is, so nothing is remembered between key presses.
+     * Type parameters are skipped using {@link paramsAfter}. A complete signature is followed by a
+     * body using {@link addBody} or {@link enter}, or is ended by
+     * {@link end} if a body can be left out.
+     */
     private finishSignature(found: Statement, bodyIdx: number): CursorEdit | undefined {
         const { code, edits } = this
         const { tokens, cursor } = code
@@ -323,7 +392,11 @@ class StatementFinisher {
         return depth === 0 ? idx : nameIdx
     }
 
-    /** Ends the declaration if it is valid without a block, and otherwise moves into the block. */
+    /**
+     * Ends the declaration if it is valid without a block, and otherwise moves into the block.
+     *
+     * @see {@link BODILESS_KINDS}
+     */
     private finishDeclaration(found: Statement, bodyIdx: number): CursorEdit | undefined {
         const { headIdx, lastIdx, kind } = found
         if (headIdx === lastIdx) {
@@ -351,7 +424,12 @@ class StatementFinisher {
             : undefined
     }
 
-    /** Moves into the block after the condition or similar that the cursor is in, if any. */
+    /**
+     * Moves into the block after the condition or similar that the cursor is in, if any.
+     *
+     * Each bracket around the cursor is searched by {@link headerBefore}, from nearest to farthest.
+     * The block is then found or added by {@link enterAfter}.
+     */
     private finishHeader({ startIdx, lastIdx }: Statement): CursorEdit | undefined {
         const { code, groups } = this
         let beforeIdx = code.nextIdx
@@ -419,7 +497,11 @@ class StatementFinisher {
             : this.addBody(headerIdx, endIdx)
     }
 
-    /** Removes any `:` that is missing a type or value after it. */
+    /**
+     * Removes any `:` that is missing a type or value after it.
+     *
+     * Needed since another completion may add one, expecting a type that is then left out.
+     */
     private removeEmptyTypes(startIdx: number, lastIdx: number) {
         const { code, edits } = this
         const { tokens } = code
@@ -441,6 +523,9 @@ class StatementFinisher {
 
     /**
      * Ends the statement and begins the next line, or leaves the block if this returns from it.
+     *
+     * Every rule that finishes a statement ends here. {@link purposeOf} and {@link hasValue} decide
+     * whether to {@link leave} the block or to {@link beginLine} inside of it.
      *
      * @param valueIdx The token to end the statement after, which removes any that follow.
      */
@@ -518,7 +603,12 @@ class StatementFinisher {
         edits.replace(end, begin, code.isOpen(nextIdx - 1) ? '' : closing)
     }
 
-    /** Ends the statement that contains the block. */
+    /**
+     * Ends the statement that contains the block.
+     *
+     * Since {@link end} may call this again, the cursor moves outward until a statement does not
+     * return from its block.
+     */
     private leave(blockIdx: number): CursorEdit | undefined {
         const found = this.code.statementAt(blockIdx)
         return found && this.end(found)
@@ -533,7 +623,11 @@ class StatementFinisher {
         return blockIdx !== -1 && idx === this.code.matchOf(blockIdx)
     }
 
-    /** Returns true if the statement ends with a block, or otherwise needs no semicolon. */
+    /**
+     * Returns true if the statement ends with a block, or otherwise needs no semicolon.
+     *
+     * @see {@link BLOCK_KINDS}
+     */
     private isBlock({ blockIdx, lastIdx, headIdx, kind }: Statement): boolean {
         const { code } = this
         if (kind === 'HASH') {
@@ -548,6 +642,14 @@ class StatementFinisher {
             : BLOCK_KINDS.has(kind) || (code.kindAt(prevIdx) === 'BANG' && prevIdx === headIdx + 1)
     }
 
+    /**
+     * Returns what the statement is written for, which is used to tell if it returns from its
+     * block.
+     *
+     * Since types are unknown, this is a guess based on its tokens.
+     *
+     * @see {@link hasValue} for whether the block has a value to return
+     */
     private purposeOf(found: Statement): Purpose {
         const { code } = this
         const { startIdx, lastIdx, kind } = found
@@ -576,7 +678,11 @@ class StatementFinisher {
         return /^\p{Lu}/u.test(code.textAt(calleeIdx)) ? 'value' : 'call'
     }
 
-    /** Returns true if the value of the block is used, or if that cannot be told. */
+    /**
+     * Returns true if the value of the block is used, or if that cannot be told.
+     *
+     * A statement is only returned from the block if this and {@link purposeOf} both allow it.
+     */
     private hasValue(openIdx: number): boolean {
         const { code } = this
         const scope = code.scopeIn(openIdx)
@@ -610,6 +716,8 @@ class StatementFinisher {
     /**
      * Adds a block after a token, and moves into it.
      *
+     * Unlike {@link enter}, this is used if the block does not exist yet.
+     *
      * @param lastIdx The last token to be replaced, if there are any before the block.
      */
     private addBody(headerIdx: number, idx: number, lastIdx: number = idx): CursorEdit {
@@ -620,7 +728,11 @@ class StatementFinisher {
         return edits.finish(tokens[idx].end, end, ` {\n${code.innerIndent(outer)}`, `\n${outer}}`)
     }
 
-    /** Moves to a new line at the beginning of an existing block. */
+    /**
+     * Moves to a new line at the beginning of an existing block.
+     *
+     * @see {@link addBody}
+     */
     private enter(headerIdx: number, openIdx: number): CursorEdit {
         const { code } = this
         const { tokens } = code
@@ -631,7 +743,10 @@ class StatementFinisher {
     /**
      * Moves to a new line after the offset, or to the next one if it is blank.
      *
-     * @param isSpaced If true, there is also a blank line before the cursor, and after it if needed.
+     * Used by both {@link end} and {@link enter}, so that blank lines are treated the same way.
+     *
+     * @param isSpaced If true, there is also a blank line before the cursor, and after it if
+     * needed.
      */
     private beginLine(offset: number, indent: string, isSpaced: boolean = false): CursorEdit {
         const { code, edits } = this
