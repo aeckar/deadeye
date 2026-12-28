@@ -731,12 +731,12 @@ Insert \`if\` block, then move to conditional.
                     return undefined
                 }
             }
-            const header = form === 'else' ? 'else' : 'else if $1'
+            const [header, body] = form === 'else' ? ['else', '$0'] : ['else if $0', '']
             return Completion.newInstance({
                 preview: md`Insert \`${form}\` block after current \`if\` block, then move there.`,
                 // begins at the margin, so that the snippet is not indented any further
                 target: new Range(ctx.cursor.with({ character: 0 }), context.pos(scope.end + 1)),
-                snippet: `${outer}} ${header} {\n${outer}\t$0\n${outer}}`,
+                snippet: `${outer}} ${header} {\n${outer}\t${body}\n${outer}}`,
             })
         },
     },

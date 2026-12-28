@@ -422,13 +422,13 @@ suite('Rust Completions', () => {
         const start = 'fn f() {\n    if a {\n        b();\n'
         check([
             [block('else|'), start + '    } else {\n    \t$0\n    }\n}'],
-            [block('elif|'), start + '    } else if $1 {\n    \t$0\n    }\n}'],
+            [block('elif|'), start + '    } else if $0 {\n    \t\n    }\n}'],
             [block('else|', 'if b {}'), undefined], // belongs to the inner statement
             ['fn f() {\n    loop {\n        else|\n    }\n}', undefined],
             ['fn f() {\n    if a {\n    } else {\n        elif|\n    }\n}', undefined],
             ['fn f() {\n    if a {\n        elif|\n        b();\n    }\n}', undefined],
             ['fn f() { if a { elif| } }', undefined],
-            ['if a {\n} else if b {\n    elif|\n}', 'if a {\n} else if b {\n} else if $1 {\n\t$0\n}'],
+            ['if a {\n} else if b {\n    elif|\n}', 'if a {\n} else if b {\n} else if $0 {\n\t\n}'],
         ])
     })
 
