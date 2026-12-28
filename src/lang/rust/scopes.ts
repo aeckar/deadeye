@@ -39,6 +39,24 @@ function afterImplOrName(...args: Parameters<ScopePredicate>): boolean {
 }
 
 /**
+ * Satisfied if the nearest scope begins with `struct`, instead of `union`.
+ *
+ * A union has no tuple fields, and `union` may also be the name of a function.
+ */
+function inStructKeyword(...[tokens, , stream]: Parameters<ScopePredicate>): boolean {
+    const parent = stream.unclosed.at(-1)
+    return parent !== undefined && tokens[parent.markerIdx].kind === 'STRUCT'
+}
+
+/** Satisfied directly after the name of an enum variant, but not in its value (`A = f(1)`). */
+function afterVariantName(...[tokens, markerIdx, ...rest]: Parameters<ScopePredicate>): boolean {
+    return (
+        tokens[markerIdx - 1]?.kind === 'ID' &&
+        eitherAfter('OPEN_CURLY', 'COMMA', 'CLOSE_BRAC')(tokens, markerIdx - 1, ...rest)
+    )
+}
+
+/**
  * Satisfied when the current token (`#`) begins a complete attribute.
  *
  * Its contents are opaque, so an unfinished one would hide the code after it.
@@ -75,6 +93,16 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
         boundaries: [CURLIES],
         terminators: ['SEMICOLON'],
     },
+    structTuple: {
+        require: [
+            either('OPEN_PAREN'),
+            eitherParent('struct'),
+            eitherPrimed('struct'),
+            inStructKeyword,
+        ],
+        boundaries: ['CLOSE_PAREN'],
+        once: true,
+    },
     enum: {
         require: [either('ENUM')],
         boundaries: [CURLIES],
@@ -87,6 +115,15 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
     impl: {
         require: [either('IMPL'), noneOpen('returnType', 'fnParams', 'typeAlias')],
         boundaries: [CURLIES],
+    },
+    implTarget: {
+        require: [
+            either('FOR'),
+            noneBefore('OPEN_ANGLE'), // ignores `for<'a> A`
+            eitherParent('impl'),
+            eitherPrimed('impl'),
+        ],
+        boundaries: ['OPEN_CURLY', 'SEMICOLON', 'WHERE'],
     },
     mod: {
         require: [either('MOD')],
@@ -274,6 +311,10 @@ export const rustScopes = ScopeRegistry.newInstance(() => rustLanguage, {
             nonePrimed('enum'), // ignores the bracket that opens `enum`
         ],
         boundaries: ['CLOSE_CURLY'],
+    },
+    enumEntryTuple: {
+        require: [either('OPEN_PAREN'), eitherParent('enum'), nonePrimed('enum'), afterVariantName],
+        boundaries: ['CLOSE_PAREN'],
     },
     unsafeBlock: {
         require: [either('UNSAFE')],

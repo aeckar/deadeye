@@ -9,8 +9,9 @@ import { matchHeader } from '@/lang/rust/utils/match_header'
 import { matchName, matchItemName, matchWords } from '@/lang/rust/utils/match_name'
 import { Completion, CompletionContext, CompletionRegistry } from '@/schema/completions'
 import { ScopeKind } from '@/schema/scopes'
-import { Token } from '@/schema/syntax'
+import { Token, UnknownTokenKind } from '@/schema/syntax'
 import Tape from '@/tape'
+import { isDigit } from '@/utils/char_type'
 import { ENDS_IN_SPACE } from '@/utils/constants'
 import { md } from '@/utils/diagnostics'
 import { reverse } from '@/utils/strings'
@@ -149,21 +150,76 @@ grey squiggly when left of scope marker to show help
 //todo vecof id one, id two,
 //todo configuration for type preferences, also docs for thee
 
+/** Scopes that only contain a type. */
+const TYPE_SCOPES = [
+    'typeAnno',
+    'returnType',
+    'typeArgs',
+    'fnTypeArgs',
+    'typeAlias',
+    'structTuple',
+    'enumEntryTuple',
+    'implTarget',
+] as const
+
+/** Tokens that a complete type may end with. */
+const TYPE_END_KINDS: ReadonlySet<UnknownTokenKind> = new Set([
+    'ID',
+    'RAW_IDENT',
+    'META_ID',
+    'SELF_TY',
+    'CLOSE_PAREN',
+    'CLOSE_BRAC',
+    'CLOSE_ANGLE',
+    'SHR',
+])
+
+/** A character or byte character literal up to the cursor, capturing what is between the quotes. */
+const CHAR_LITERAL_BEFORE = /(?<!\p{XID_Continue})b?'((?:\\.?)?[^'\\]*)$/u
+
+/** The contents of a character literal once nothing is missing from them. */
+const COMPLETE_CHAR = /^(?:[^\\\r\n]|\\(?:[^xu]|x..|u\{.{6}\}))$/u
+
 const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScopes>>(
+    {
+        docs: md`
+            Moves the cursor out of a character or byte character literal once it is complete.
+
+            In \`''\`, typing \`a\` gives \`'a'\` with the cursor after it.
+
+            An escape is complete after \`\\n\` and alike, or \`\\x41\`. Typing \`\\u\` adds \`{}\`, which is left
+            by typing \`;\` or \`}\`, or a sixth digit.
+
+            Typing a closing quote that is already there steps over it.
+
+            Undoing restores the literal as it was before the last key, with the cursor inside it.
+            After typing \`a\`, this is \`''\` without the \`a\`. This is intended.
+
+            Applied immediately.
+        `,
+        minLookbehind: 1,
+        trigger: '',
+        resolver(ctx) {
+            return leaveCharLiteral(ctx)
+        },
+    },
     {
         docs: md`
             Formats a name written as separate words, and begins a type annotation or assignment.
 
             \`let my var  \` → \`let my_var = \`
 
-            \`const max size  \` → \`const MAX_SIZE: usize = \`
+            \`const max size  \` → \`const MAX_SIZE: usize\`
 
-            \`fn f(first name  \` → \`fn f(first_name: Type\`
+            \`fn f(first name  \` → \`fn f(first_name: /* stop here */\`
 
             Triggered by a second space, since words are separated by spaces.
 
             To always add a type, end the name with \`is\`, which can also follow a single word
-            and only needs a single space: \`let total is \` → \`let total: Type = \`.
+            and only needs a single space: \`let total is \` → \`let total: /* stop here */\`.
+
+            If the type cannot be inferred from the name, the cursor stops there. After writing it,
+            type \`is\` to begin the assignment.
 
             **Constraints:**
 
@@ -186,10 +242,13 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
                 return undefined
             }
             let snippet = name
-            if (next !== ':' && (isTyped || needsType || !isBinding)) {
-                snippet += `: \${1:${type}}`
-            }
-            if (isBinding && next !== ':') {
+            const hasType = next !== ':' && (isTyped || needsType || !isBinding)
+            if (hasType && type === null) {
+                snippet += right[0] === '=' ? ': $0 ' : ': '
+            } else if (hasType) {
+                // the value is begun by typing `is`, once the type is accepted
+                snippet += `: \${1:${type}}${right[0] === '=' ? ' ' : ''}`
+            } else if (isBinding && next !== ':') {
                 // may be used to format the name of an existing variable
                 if (next !== '=') {
                     snippet += ' = '
@@ -201,6 +260,51 @@ const rustCompletions = CompletionRegistry.newInstance<ScopeKind<typeof rustScop
                 preview: md`Insert \`${snippet}\`.`,
                 target: rangeBefore(ctx.cursor, length),
                 snippet,
+            })
+        },
+    },
+    {
+        docs: md`
+            Begins an assignment after a type annotation.
+
+            \`const A: u8 is\` → \`const A: u8 = \`
+
+            \`const A: [u8; 7]is\` → \`const A: [u8; 7] = \`
+
+            Applied immediately.
+
+            **Constraints:**
+
+            - Not directly after a letter, digit or \`_\`
+            - After the complete type of a \`let\`, \`const\` or \`static\`, so that \`&isize\` can be typed
+            - Last word in the statement or line
+        `,
+        minLookbehind: 'is'.length,
+        trigger: '',
+        resolver(ctx) {
+            if (
+                !ctx.isNearestScope('typeAnno') ||
+                !ctx.inScope(['binding', 'constBinding']) ||
+                ctx.inScope(['fnParams', 'closureParams']) ||
+                !/\S\s*is$/.test(ctx.left().rest()) || // the type is in the same line
+                !/^\s*(?:[;}]|$)/.test(ctx.right().rest())
+            ) {
+                return undefined
+            }
+            const { document, tokens } = ctx.docInfo
+            const begin = document.offsetAt(ctx.cursor.translate(0, -'is'.length))
+            const idx = Token.findNearest(tokens, begin, 'right')
+            const prev = tokens[idx - 1]
+            // no token begins here if inside of a comment, or a longer word such as `This`
+            if (tokens[idx]?.begin !== begin || !prev || !TYPE_END_KINDS.has(prev.kind)) {
+                return undefined
+            }
+            return Completion.newInstance({
+                preview: md`
+Insert \`=\`.
+                `,
+                target: rangeBefore(ctx.cursor, 'is'.length),
+                snippet: prev.end === begin ? ' = ' : '= ',
             })
         },
     },
@@ -530,15 +634,19 @@ Insert \`if\` block, then move to conditional.
     },
     {
         docs: md`
-            Wraps the preceding element as a slice type, or a reference to one.
+            Wraps the preceding element as a slice or array type, or a reference to one.
 
             \`u8.amrs \` → \`&'a mut [u8]\`
+
+            \`u8.r7s \` → \`&[u8; 7]\`
 
             | Flag  | Mnemonic                 | Expansion |
             | :---- | :----------------------- | :-------- |
             | r     | <u>r</u>eference         | \`&\`       |
             | m     | <u>m</u>utable reference | \`&mut\`    |
             | a..=d |                          | \`&'a\`     |
+
+            To give it a size, add a number directly before the terminator.
 
             **Basic form:** \`.s\`
 
@@ -547,12 +655,18 @@ Insert \`if\` block, then move to conditional.
             **Constraints:**
 
             - Directly after a type or expression
+            - For sizes, nearest scope is \`typeAnno\`, \`returnType\`, \`typeArgs\`, \`fnTypeArgs\`,
+              \`typeAlias\`, \`structTuple\`, \`enumEntryTuple\` or \`implTarget\`
         `,
         minLookbehind: '.s'.length,
         trigger: ' ',
         resolver(ctx) {
             const tape = ctx.left().reversed()
             if (tape.consumeAt('s') === '') {
+                return undefined
+            }
+            const size = reverse(tape.consume(e => isDigit(e)))
+            if (size !== '' && !ctx.isNearestScope(TYPE_SCOPES)) {
                 return undefined
             }
             const flags = tape.consumeFlags(ctx.cursor, {
@@ -575,12 +689,13 @@ Insert \`if\` block, then move to conditional.
                 // missing `r` flag, but reference modifier given; assume reference
                 pre = '&' + pre
             }
+            const suffix = size !== '' ? `; ${size}]` : ']'
             return Completion.newInstance({
                 preview: md`
-Wrap as slice type.
+Wrap as ${size !== '' ? 'array' : 'slice'} type.
                 `,
                 target: new Range(targetBegin, ctx.cursor),
-                snippet: pre + '[' + target.replace(/[\\$]/g, '\\$&') + ']',
+                snippet: pre + '[' + target.replace(/[\\$]/g, '\\$&') + suffix,
             })
         },
     },
@@ -862,20 +977,13 @@ Insert \`#[derive()]\`.
             **Constraints:**
 
             - Whole word
-            - Nearest scope is \`typeAnno\`, \`returnType\`, \`typeArgs\`, \`fnTypeArgs\` or
-              \`typeAlias\`
+            - Nearest scope is \`typeAnno\`, \`returnType\`, \`typeArgs\`, \`fnTypeArgs\`,
+              \`typeAlias\`, \`structTuple\`, \`enumEntryTuple\` or \`implTarget\`
         `,
         minLookbehind: 'vecof'.length,
         trigger: ' ',
         resolver(ctx) {
-            const scopes = [
-                'typeAnno',
-                'returnType',
-                'typeArgs',
-                'fnTypeArgs',
-                'typeAlias',
-            ] as const
-            if (!ctx.isNearestScope(scopes)) {
+            if (!ctx.isNearestScope(TYPE_SCOPES)) {
                 return undefined
             }
             return substituteWord(ctx, {
@@ -899,6 +1007,8 @@ Insert \`#[derive()]\`.
             | bsof      | \`b""\`     |
             | bcof      | \`b''\`     |
             | vecof     | \`vec![]\`  |
+            | aof       | \`[]\`      |
+            | raof      | \`&[]\`     |
 
             **Constraints:**
 
@@ -909,7 +1019,10 @@ Insert \`#[derive()]\`.
         trigger: ' ',
         resolver(ctx) {
             const { nearestScope } = ctx
-            if (!nearestScope || /^type|Type|Params$|^struct$|^enum/.test(nearestScope.kind)) {
+            if (
+                !nearestScope ||
+                /^type|Type|Params$|Tuple$|^struct$|^enum|^implTarget$/.test(nearestScope.kind)
+            ) {
                 return undefined
             }
             return substituteWord(ctx, {
@@ -918,6 +1031,8 @@ Insert \`#[derive()]\`.
                 bsof: 'b"$0"',
                 bcof: "b'$0'",
                 vecof: 'vec![$0]',
+                aof: '[$0]',
+                raof: '&[$0]',
             })
         },
     },
@@ -1021,6 +1136,54 @@ function completeHeader(
         target: rangeBefore(ctx.cursor, left.trimStart().length),
         snippet,
     })
+}
+
+/**
+ * Types the key within a character literal, and moves the cursor out of it if this completes it.
+ * The braces of a unicode escape are also added.
+ */
+function leaveCharLiteral(
+    ctx: CompletionContext<ScopeKind<typeof rustScopes>>,
+): Completion | undefined {
+    const left = ctx.left().rest()
+    const key = /.$/su.exec(left)![0]
+    const found = CHAR_LITERAL_BEFORE.exec(left.slice(0, -key.length))
+    if (!found) {
+        return undefined
+    }
+    const [literal, contents] = found
+    const brace = contents.startsWith('\\u{') ? '}' : ''
+    const closer = brace + "'"
+    if (!ctx.right().rest().startsWith(closer)) {
+        return undefined
+    }
+    const { document, tokens } = ctx.docInfo
+    const keyPos = ctx.cursor.translate(0, -key.length) // the cursor before the key
+    const begin = document.offsetAt(keyPos) - literal.length
+    if (tokens[Token.findNearest(tokens, begin, 'right')]?.begin !== begin) {
+        return undefined // inside of a comment or string
+    }
+    const isExit = brace ? key === ';' || key === '}' : key === "'" && contents !== '\\' // otherwise, the quote is being escaped
+    if (isExit) {
+        return replaceAhead(closer.length, `${closer}$0`)
+    }
+    if (COMPLETE_CHAR.test(contents + key + brace)) {
+        return replaceAhead(closer.length, `${key.replace(/[\\$]/g, '\\$&')}${closer}$0`)
+    }
+    if (contents + key === '\\u') {
+        return replaceAhead(0, 'u{$0}')
+    }
+    return undefined
+
+    /** Replaces the given number of characters after the cursor, instead of typing the key. */
+    function replaceAhead(length: number, snippet: string): Completion {
+        return Completion.newInstance({
+            preview: md`Insert \`${snippet}\`.`,
+            target: new Range(keyPos, keyPos.translate(0, length)),
+            snippet,
+            consumesKey: true,
+        })
+    }
 }
 
 /** Replaces the whole word before the cursor with its snippet, if it has one. */

@@ -96,8 +96,17 @@ class TextInsertionService {
             }
         }
         const canComplete =
-            keyIn.length === 1 && editor.selections.length === 1 && editor.selection.isEmpty
+            [...keyIn].length === 1 && // emojis are two units long
+            editor.selections.length === 1 &&
+            editor.selection.isEmpty
         const updated = canComplete && this.updateStrategy(editor, keyIn)
+        if (updated && this.strategy?.completion.consumesKey) {
+            const { completion } = this.strategy
+            this.strategy = null
+            if (await this.runCompletion(editor, completion)) {
+                return
+            }
+        }
         // replaces selections, closes brackets, and supports multiple cursors
         await commands.executeCommand('default:type', args)
         if (!updated || !this.strategy) {
@@ -131,7 +140,7 @@ class TextInsertionService {
                 return false
             }
             const active = editor.selection.active
-            const cursor = new Position(active.line, active.character + 1) // adjust for key-in
+            const cursor = new Position(active.line, active.character + keyIn.length) // adjust for key-in
             const ctx = CompletionContext.newInstance(document, keyIn, cursor, docInfo)
             const { completions } = LanguageInfoService.get(document.languageId)!
             for (const [trigger, families] of completions) {

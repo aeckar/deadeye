@@ -92,7 +92,7 @@ class TextDeletionService {
             })
             return
         }
-        const { tokens, context } = docInfo
+        const { tokens, text, context } = docInfo
         const selectionBegin = document.offsetAt(selection.start)
         const startIdx = Token.findNearest(tokens, selectionBegin, 'right')
         if (startIdx === -1) {
@@ -110,7 +110,10 @@ class TextDeletionService {
             const overlaps = tok.begin < selectionEnd && tok.end > selectionBegin
             if (overlaps) {
                 foundOverlap = true
-                if (!Token.isEditable(tok.kind)) {
+                const isCuttable =
+                    Token.isEditable(tok.kind) ||
+                    tok.isBetweenQuotes(text, selectionBegin, selectionEnd)
+                if (!isCuttable) {
                     if (tok.begin < minBegin) {
                         minBegin = tok.begin
                     }
@@ -118,7 +121,7 @@ class TextDeletionService {
                         maxEnd = tok.end
                     }
                 } else {
-                    // cut through identifier
+                    // cut through the token
                     if (tok.begin < minBegin) {
                         minBegin = selectionBegin
                     }
@@ -169,8 +172,17 @@ class TextDeletionService {
             await context.delete(0, tape.pos, editor)
             return
         }
-        if (Token.isEditable(tok.kind)) {
+        const deletedBegin = direction === 'left' ? offset - 1 : offset
+        if (
+            Token.isEditable(tok.kind) ||
+            tok.isBetweenQuotes(text, deletedBegin, deletedBegin + 1)
+        ) {
             await this.applyCaretDelete(editor, direction, context)
+            return
+        }
+        if (tok.isQuoted() && tok.begin < offset && offset < tok.end) {
+            // inside a literal, but a quote would be removed
+            await context.delete(tok.begin, tok.end, editor)
             return
         }
         // between tokens; perform deletion between lines also

@@ -84,6 +84,7 @@ export function extractTarget(docText: string, tokens: readonly Token[], startId
  * Also leaves out:
  * - Declarations before a return type: `fn f() ->` in `fn f() -> u8`
  * - Attributes: `#[a]` in `#[a] u8`
+ * - Visibility before a field: `pub(crate)` in `pub(crate) u8`
  * - Headers before an implementing type: `impl A for` in `impl A for B`
  *
  * @see {@link extractTarget}
@@ -106,6 +107,7 @@ function findTargetBound(tokens: readonly Token[], startIdx: number, step: 1 | -
     let bound: number | null = null
     let returnTypeBound: number | null = null
     let attributeBound: number | null = null
+    let visibilityBound: number | null = null
     for (let idx = startIdx; idx >= 0 && idx < tokens.length; idx += step) {
         if (step === -1 && unclosed.length === 0) {
             if (tokens[idx].kind === 'THIN_ARROW') {
@@ -116,6 +118,12 @@ function findTargetBound(tokens: readonly Token[], startIdx: number, step: 1 | -
                 return bound // was `impl A for B`, not `for<'a> A`
             } else if (tokens[idx].kind === 'CLOSE_BRAC') {
                 attributeBound = bound
+            } else if (tokens[idx].kind === 'CLOSE_PAREN') {
+                visibilityBound = bound
+            } else if (tokens[idx].kind === 'PUB') {
+                // `null` if the parentheses are the target, as in `pub (A, B)`
+                const isRestricted = tokens[idx + 1]?.kind === 'OPEN_PAREN'
+                return isRestricted ? (visibilityBound ?? bound) : bound
             } else if (
                 tokens[idx].kind === 'HASH' &&
                 (tokens[idx + 1]?.kind === 'OPEN_BRAC' || tokens[idx + 1]?.kind === 'BANG')
@@ -143,9 +151,14 @@ function findTargetBound(tokens: readonly Token[], startIdx: number, step: 1 | -
 
     /** Returns `true` if the token is a sigil between two operands. */
     function isInfix(idx: number): boolean {
-        return (
-            SIGIL_KINDS.has(tokens[idx].kind) && idx > 0 && OPERAND_KINDS.has(tokens[idx - 1].kind)
-        )
+        const prev = tokens[idx - 1]
+        if (!SIGIL_KINDS.has(tokens[idx].kind) || !prev || !OPERAND_KINDS.has(prev.kind)) {
+            return false
+        }
+        const isVisibility =
+            prev.kind === 'CLOSE_PAREN' &&
+            tokens[prev.findOpenBracket(tokens, idx - 2) - 1]?.kind === 'PUB'
+        return !isVisibility // was `pub(crate) &A`
     }
 
     /** Returns `false` if the bracket encloses the target, instead of being inside it. */

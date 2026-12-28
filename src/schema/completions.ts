@@ -252,6 +252,9 @@ export type CompletionConfig = {
 
     /** @see {@link Completion.endCursorPos} */
     readonly endCursorPos?: Position
+
+    /** @see {@link Completion.consumesKey} */
+    readonly consumesKey?: boolean
 }
 
 /** The result of {@link CompletionFamily.resolver}. */
@@ -312,6 +315,14 @@ export class Completion {
          * If it is unavailable, the shorthand is restored.
          */
         readonly action: CompletionAction | null,
+
+        /**
+         * If true, the key that was pressed is not typed, and {@link target} refers to the
+         * document as it was before the key.
+         *
+         * Only applies to completions without a trigger.
+         */
+        readonly consumesKey: boolean,
     ) {}
 
     static newInstance(cfg: CompletionConfig): Completion {
@@ -340,6 +351,7 @@ export class Completion {
             cfg.insertAt ?? null,
             cfg.endCursorPos ?? null,
             cfg.action ? CompletionAction.newInstance(cfg.action) : null,
+            cfg.consumesKey ?? false,
         )
     }
 }

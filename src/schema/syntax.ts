@@ -7,6 +7,8 @@ import { compareBy, entries, rebindToMap, select } from '@/utils/collections'
 import { Direction, escapeRegex, hashCode, Span } from '@/utils/strings'
 import { Member } from '@/utils/types'
 
+const QUOTE = /["']/
+
 // =============================================================================================
 // Tokens
 // =============================================================================================
@@ -261,6 +263,27 @@ export class Token extends Span {
 
     isCloseBracket(): boolean {
         return this.isBracket() && (this.bracketHash & 1) === 1
+    }
+
+    /** Returns true if this is a string or character literal. */
+    isQuoted(): boolean {
+        return this.kind.endsWith('STRING') || this.kind.endsWith('CHAR')
+    }
+
+    /**
+     * Returns true if this is a string or character literal, and the range is between its quotes.
+     *
+     * Anything before the opening quote or after the closing one counts as part of that quote,
+     * since literals such as `r#"a"#` break without it.
+     */
+    isBetweenQuotes(text: string, begin: number, end: number): boolean {
+        if (!this.isQuoted()) {
+            return false
+        }
+        const literal = text.slice(this.begin, this.end)
+        const openIdx = literal.search(QUOTE)
+        const closeIdx = literal.lastIndexOf(literal[openIdx])
+        return begin > this.begin + openIdx && end <= this.begin + closeIdx
     }
 }
 

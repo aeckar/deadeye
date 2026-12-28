@@ -15,7 +15,7 @@ export function md(
     s: string | TemplateStringsArray,
     ...values: readonly unknown[]
 ): MarkdownString {
-    return new MarkdownString(dedent(s, values))
+    return new MarkdownString(dedent(s, ...values))
 }
 
 /**

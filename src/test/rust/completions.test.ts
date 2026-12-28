@@ -34,7 +34,7 @@ type Match = { readonly completion: Completion; readonly trigger: string }
 /** Returns the first match, and the trigger that applies it, once `key` is typed at the offset. */
 function match(document: TextDocument, key: string, offset: number): Match | undefined {
     const active = document.positionAt(offset)
-    const cursor = new Position(active.line, active.character + 1)
+    const cursor = new Position(active.line, active.character + key.length)
     const ctx = CompletionContext.newInstance(
         document,
         key,
@@ -55,18 +55,20 @@ function match(document: TextDocument, key: string, offset: number): Match | und
 
 /** Returns the text after the character before `|` is typed and the completion is applied. */
 function complete(marked: string): string | undefined {
-    const keyIdx = marked.indexOf('|') - 1
+    const key = [...marked.slice(0, marked.indexOf('|'))].at(-1)!
+    const keyIdx = marked.indexOf('|') - key.length
     const typed = marked.replace('|', '')
-    const content = typed.slice(0, keyIdx) + typed.slice(keyIdx + 1)
+    const content = typed.slice(0, keyIdx) + typed.slice(keyIdx + key.length)
     const document = documentOf(content)
-    const found = match(document, typed[keyIdx], keyIdx)
+    const found = match(document, key, keyIdx)
     if (!found) {
         return undefined
     }
-    const { target, snippet } = found.completion
-    const updated = documentOf(typed) // the key is part of the target
+    const { target, snippet, consumesKey } = found.completion
+    const source = consumesKey ? content : typed // otherwise, the key is part of the target
+    const updated = documentOf(source)
     const begin = updated.offsetAt(target.start)
-    return typed.slice(0, begin) + snippet + typed.slice(updated.offsetAt(target.end))
+    return source.slice(0, begin) + snippet + source.slice(updated.offsetAt(target.end))
 }
 
 /** Returns the text to be extracted and its name once the space before `|` is typed. */
@@ -133,6 +135,34 @@ suite('Rust Completions', () => {
             ['type A = ', ';'],
         ]) {
             assert.strictEqual(complete(`${before}u8.rs|${after}`), `${before}&[u8]${after}`)
+        }
+    })
+
+    test('slices are given a size only where there is a type', () => {
+        for (const [src, expected] of [
+            ['fn f() { let x: u8.7s|; }', 'fn f() { let x: [u8; 7]; }'],
+            ['fn f() { let x: u8.7s| = a; }', 'fn f() { let x: [u8; 7] = a; }'],
+            ['fn f(a: u8.r128s|) {}', 'fn f(a: &[u8; 128]) {}'],
+            ['fn f(a: u8.amr10s|) {}', "fn f(a: &'a mut [u8; 10]) {}"],
+            ['struct A { a: Vec<u8>.0s| }', 'struct A { a: [Vec<u8>; 0] }'],
+            ['fn f(a: Vec<u8.7s|>) {}', 'fn f(a: Vec<[u8; 7]>) {}'],
+            ['fn f(a: [u8; 7].2s|) {}', 'fn f(a: [[u8; 7]; 2]) {}'],
+            ['fn f() -> u8.7s| {}', 'fn f() -> [u8; 7] {}'],
+            ['type A = u8.7s|;', 'type A = [u8; 7];'],
+            ['struct A(u8.7s|);', 'struct A([u8; 7]);'],
+            ['struct A<T>(pub u8, pub T.r7s|)', 'struct A<T>(pub u8, pub &[T; 7])'],
+            ['struct A(pub(crate) u8.7s|);', 'struct A(pub(crate) [u8; 7]);'],
+            ['enum A { B(u8.7s|) }', 'enum A { B([u8; 7]) }'],
+            ['enum A { B(u8), C(u8, u8.7s|', 'enum A { B(u8), C(u8, [u8; 7]'],
+            ['impl A for u8.7s| {}', 'impl A for [u8; 7] {}'],
+            ['impl<T> A for T.7s| where T: B {}', 'impl<T> A for [T; 7] where T: B {}'],
+            ['impl A for B { fn f() { a.7s|; } }', undefined],
+            ['enum A { B = c(d.7s|) }', undefined],
+            ['fn f() { a.7s|; }', undefined],
+            ['fn f() { let x = a.r7s|; }', undefined],
+            ['fn f(a: u8.7rs|) {}', undefined], // must be directly before `s`
+        ] as const) {
+            assert.strictEqual(complete(src), expected, src)
         }
     })
 
@@ -251,11 +281,11 @@ suite('Rust Completions', () => {
             ['fn f() { let mut match count | }', 'fn f() { let mut match_count =  }'],
             ['fn f() { let my var | = 2; }', 'fn f() { let my_var = 2; }'],
             ['fn f() { let my var |: u8 = 2; }', 'fn f() { let my_var: u8 = 2; }'],
-            ['pub const max size |', 'pub const MAX_SIZE: ${1:usize} = '],
-            ['static mut a b |', 'static mut A_B: ${1:Type} = '],
-            ['fn f(first name |) {}', 'fn f(first_name: ${1:Type}) {}'],
+            ['pub const max size |', 'pub const MAX_SIZE: ${1:usize}'],
+            ['static mut a b |', 'static mut A_B: '],
+            ['fn f(first name |) {}', 'fn f(first_name: ) {}'],
             ['fn f(a: u8, mut is ok |) {}', 'fn f(a: u8, mut is_ok: ${1:bool}) {}'],
-            ['struct A {\n    pub(crate) a b |\n}', 'struct A {\n    pub(crate) a_b: ${1:Type}\n}'],
+            ['struct A {\n    pub(crate) a b |\n}', 'struct A {\n    pub(crate) a_b: \n}'],
         ])
     })
 
@@ -273,10 +303,42 @@ suite('Rust Completions', () => {
 
     test('names followed by `is` are given a type', () => {
         check([
-            ['fn f() { let total is| }', 'fn f() { let total: ${1:Type} =  }'],
+            ['fn f() { let total is| }', 'fn f() { let total:  }'],
+            ['fn f() { let total is|= 2; }', 'fn f() { let total: $0 = 2; }'],
             ['fn f() { let my idx is| = 2; }', 'fn f() { let my_idx: ${1:usize} = 2; }'],
-            ['fn f(a is|) {}', 'fn f(a: ${1:Type}) {}'],
-            ['const a is|', 'const A: ${1:Type} = '],
+            ['fn f() { let my idx is|= 2; }', 'fn f() { let my_idx: ${1:usize} = 2; }'],
+            ['fn f() { let user count is| }', 'fn f() { let user_count: ${1:usize} }'],
+            ['fn f(a is|) {}', 'fn f(a: ) {}'],
+            ['const a is|', 'const A: '],
+        ])
+    })
+
+    test('`is` after a type begins an assignment', () => {
+        check([
+            ['const A: u8 is|', 'const A: u8 = '],
+            ['static mut A: Vec<u8> is|;', 'static mut A: Vec<u8> = ;'],
+            ["fn f() { let a: &'a [u8; 7] is| }", "fn f() { let a: &'a [u8; 7] =  }"],
+            ['fn f() { if b { let a: u8 is| } }', 'fn f() { if b { let a: u8 =  } }'],
+            ['const A: [u8; 7]is|', 'const A: [u8; 7] = '],
+            ['const A: (u8, u8)is|;', 'const A: (u8, u8) = ;'],
+            ['const A: Vec<u8>is|', 'const A: Vec<u8> = '],
+            ['const A: Vec<Vec<u8>>is|', 'const A: Vec<Vec<u8>> = '],
+            // the beginning of `isize`
+            ['const A: &is|', undefined],
+            ["const A: &'a is|", undefined],
+            ['const A: Vec<is|', undefined],
+            ['const A: [is|', undefined],
+            ['const A: (u8, is|', undefined],
+            ['const A: *const is|', undefined],
+            ['static A: &mut is|', undefined],
+            ['fn f() { let g: fn(u8) -> is| }', undefined],
+            ['const A:is|', undefined],
+            ['const A: is|', undefined],
+            ['const A: This|', undefined],
+            ['const A: u8 is| = 1;', undefined],
+            ['const A: u8 /* is| */', undefined],
+            ['fn f(a: u8 is|) {}', undefined],
+            ['struct A { a: u8 is| }', undefined],
         ])
     })
 
@@ -421,10 +483,51 @@ suite('Rust Completions', () => {
             ['fn f(a: Vec<setof|>) {}', 'fn f(a: Vec<HashSet<$0>>) {}'],
             ['fn f() { let a = vecof|; }', 'fn f() { let a = vec![$0]; }'],
             ['fn f() { g(bsof|); }', 'fn f() { g(b"$0"); }'],
+            ['fn f() { let a = aof|; }', 'fn f() { let a = [$0]; }'],
+            ['fn f() { g(raof|); }', 'fn f() { g(&[$0]); }'],
+            ['fn f(a: aof|) {}', undefined],
             ['fn f() { let a = string|; }', undefined],
             ['fn f() { my_sof|; }', undefined],
             ['fn f() { "sof|"; }', undefined],
             ['fn f(string|: u8) {}', undefined],
+        ])
+    })
+
+    test('character literals are left once complete', () => {
+        const cases: [string, string | undefined][] = [
+            // typed into an empty literal, or one with an unfinished escape
+            [String.raw`'a|'`, String.raw`'a'$0`],
+            [String.raw`'🦀|'`, String.raw`'🦀'$0`],
+            [String.raw`b'a|'`, String.raw`b'a'$0`],
+            [String.raw`'\|'`, undefined],
+            [String.raw`'\n|'`, String.raw`'\n'$0`],
+            [String.raw`'\\|'`, String.raw`'\\\'$0`], // escaped in the snippet
+            [String.raw`'\'|'`, String.raw`'\''$0`],
+            [String.raw`'\x|'`, undefined],
+            [String.raw`'\x4|'`, undefined],
+            [String.raw`'\x41|'`, String.raw`'\x41'$0`],
+            [String.raw`'\u|'`, String.raw`'\u{$0}'`],
+            [String.raw`'\u{1|}'`, undefined],
+            [String.raw`'\u{10FFFF|}'`, String.raw`'\u{10FFFF}'$0`],
+            [String.raw`'\u{1F980;|}'`, String.raw`'\u{1F980}'$0`],
+            [String.raw`'\u{41}|}'`, String.raw`'\u{41}'$0`],
+            // closing quotes that are already there
+            [String.raw`''|'`, String.raw`''$0`],
+            [String.raw`'a'|'`, String.raw`'a'$0`],
+            // not the only character, or not within a literal
+            [String.raw`'ab|'`, undefined],
+            [String.raw`'x|a'`, undefined],
+            [String.raw`'a'x|'b'`, undefined],
+        ]
+        check(
+            cases.map(([src, expected]) => [
+                `let c = ${src};`,
+                expected === undefined ? undefined : `let c = ${expected};`,
+            ]),
+        )
+        check([
+            [String.raw`let s = "x 'a|'";`, undefined],
+            [String.raw`// 'a|'`, undefined],
         ])
     })
 

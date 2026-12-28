@@ -242,7 +242,9 @@ Files declaring services end in `_service.ts` to explicitly differentiate some f
 2. Completions are resolved as if the key were already inserted. The first match becomes the pending completion, and its target is highlighted.
 3. The key is inserted by VS Code. If the match has no trigger, it is applied right away.
 
-Step 2 is skipped if there is a selection or more than one cursor. Because of it, a completion that matches almost anything must be declared last.
+A match without a trigger may set `consumesKey`, in which case it is applied in place of step 3, and its target refers to the document as it was before the key. The key is only inserted if this fails. This is needed when VS Code would insert more than the key, such as by closing a bracket.
+
+Step 2 is skipped unless the key is a single character, including emojis, and there is one cursor without a selection. Since the first match wins, a completion that matches almost anything must be declared last.
 
 ## `test/` — Unit Tests
 
@@ -256,7 +258,7 @@ Tests are organized by language, then by subject.
 
 - `test/` (top level): tests that involve more than one language or the editor itself.
     - `editing.test.ts`: Typing and deletion in an actual editor. Reserved for behavior that depends on VS Code, since it is slow.
-- `test/<lang>/`: tests for one language, named after the file they cover in `lang/<lang>/`.
+- `test/<lang>/`: tests for one language, named after the file they cover in `lang/<lang>/` or its `utils/`.
     - `syntax.test.ts`: Tokens produced by `syntax.ts`.
     - `scopes.test.ts`: Scopes produced by `scopes.ts`.
     - `completions.test.ts`: Completions resolved from `completions.ts`, against documents that are never opened.
@@ -269,17 +271,17 @@ When writing unit tests, favor testing `Tape` parsing logic and scope resolution
 
 Declares the completion registry, `Language`, and scope registry for each supported language, organized by their [identifier](https://code.visualstudio.com/docs/languages/identifiers). These are top-level objects declared by configuring an instance for each configuration schema.
 
-This directory may contain domain-specific utilities to be used by any of the three schema implementations.
+Each language may have a `utils/` folder of domain-specific utilities to be used by any of the three schema implementations.
 
-For Rust, these are:
+For Rust, the files are:
 
-| Files                                               | Purpose                                                       |
-| :-------------------------------------------------- | :------------------------------------------------------------ |
-| `syntax.ts`, `scopes.ts`, `completions.ts`          | Configurations for each schema                                |
-| `match_header.ts`, `match_name.ts`, `infer_type.ts` | Matching of function headers, names and types                 |
-| `extract_target.ts`                                 | The expression before a postfix completion                    |
-| `extract_function.ts`                               | Function extraction, and everything specific to rust-analyzer |
-| `prefixes.ts`                                       | Words that begin a completion                                 |
+| Files                                                                 | Purpose                                                       |
+| :-------------------------------------------------------------------- | :------------------------------------------------------------ |
+| `syntax.ts`, `scopes.ts`, `completions.ts`                            | Configurations for each schema                                |
+| `utils/match_header.ts`, `utils/match_name.ts`, `utils/infer_type.ts` | Matching of function headers, names and types                 |
+| `utils/extract_target.ts`                                             | The expression before a postfix completion                    |
+| `utils/extract_function.ts`                                           | Function extraction, and everything specific to rust-analyzer |
+| `utils/prefixes.ts`                                                   | Words that begin a completion                                 |
 
 Separate words are combined into a name wherever one can be used. Words that begin another completion, such as `x` in `a + b x my sum`, must be listed in `prefixes.ts` to be excluded.
 

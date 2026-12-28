@@ -1,6 +1,6 @@
 //! Guesses the type of a variable, parameter or field by its name, such as `usize` for `user_count`.
 //!
-//! Only used by `match_name.ts`, which inserts a placeholder if there is no guess.
+//! Only used by `match_name.ts`, whose completion leaves the type to the user if there is no guess.
 
 const BOOL_PREFIX = new Set(['is', 'has', 'can', 'will', 'should'])
 const USIZE_SUFFIX = new Set([

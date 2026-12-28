@@ -83,32 +83,43 @@ Type a name as separate words, followed by two spaces. Its format depends on whe
 | `a.my method`                    | `a.my_method`                           |
 | `foo(a, my arg`                  | `foo(a, my_arg`                         |
 | `let my var`                     | `let my_var = `                         |
-| `const max size`                 | `const MAX_SIZE: usize = `              |
-| `fn f(first name`                | `fn f(first_name: Type`                 |
+| `const max size`                 | `const MAX_SIZE: usize`                 |
+| `fn f(first name`                | `fn f(first_name: `                     |
 | `let a: my type`                 | `let a: MyType`                         |
 | `struct my struct`               | `struct MyStruct {}`, on separate lines |
 
-- To add a type to a variable, end its name with `is` and one space: `let user count is` becomes `let user_count: usize = `.
+- To add a type to a variable, end its name with `is` and one space: `let user count is` becomes `let user_count: usize`.
+- After the type, type ` is` to begin the assignment: `const A: u8 is` becomes `const A: u8 = `. The space is optional after a symbol: `[u8; 7]is` becomes `[u8; 7] = `. If the type was guessed from the name, it is selected, so press Tab first to keep it. If it cannot be guessed, the cursor stops there.
 
 ### Expand shorthands
 
 Type a shorthand, followed by a space. Before typing the space, hover over the shorthand to see what it does.
 
-| Where                | Shorthands                                                                                              |
-| :------------------- | :------------------------------------------------------------------------------------------------------ |
-| Top level            | `s` struct, `e` enum, `t` type, `i` impl, `u` use, `m` macro, `lc` const, `ls` static, `lsm` static mut |
-| Before a function    | `f` fn. Add `p` pub, `c` const, `a` async, `u` unsafe or `x` extern before it, as in `paf`              |
-| In a function        | `l` let, `lm` let mut, `p` println                                                                      |
-| End of an `if` block | `else`, `elif`                                                                                          |
-| Parameters           | `p` name and type, `rsp` `&self`, `rmsp` `&mut self`                                                    |
-| Types                | `string` String, `vecof` Vec, `mapof` HashMap, `setof` HashSet                                          |
-| Values               | `sof` string, `cof` character, `bsof` byte string, `bcof` byte character, `vecof` vec                   |
-| Attributes           | `derive`, `mu` must_use, `il` inline, `prm` any other                                                   |
+| Where                | Shorthands                                                                                                       |
+| :------------------- | :--------------------------------------------------------------------------------------------------------------- |
+| Top level            | `s` struct, `e` enum, `t` type, `i` impl, `u` use, `m` macro, `lc` const, `ls` static, `lsm` static mut          |
+| Before a function    | `f` fn. Add `p` pub, `c` const, `a` async, `u` unsafe or `x` extern before it, as in `paf`                       |
+| In a function        | `l` let, `lm` let mut, `p` println                                                                               |
+| End of an `if` block | `else`, `elif`                                                                                                   |
+| Parameters           | `p` name and type, `rsp` `&self`, `rmsp` `&mut self`                                                             |
+| Types                | `string` String, `vecof` Vec, `mapof` HashMap, `setof` HashSet                                                   |
+| Values               | `sof` string, `cof` character, `bsof` byte string, `bcof` byte character, `vecof` vec, `aof` array, `raof` slice |
+| Attributes           | `derive`, `mu` must_use, `il` inline, `prm` any other                                                            |
 
 - Add `p` before a top-level shorthand to make it public, as in `ps` for `pub struct`.
-- Add `.s` to a type or value to wrap it in a slice, or `.rs` for a reference to one: `u8.rs` becomes `&[u8]`.
+- Add `.s` to a type or value to wrap it in a slice, or `.rs` for a reference to one: `u8.rs` becomes `&[u8]`. For a type, add a number before the `s` to give it a size: `u8.7s` becomes `[u8; 7]`.
 - Type `if` and two spaces to add an `if` block.
 - With multiple cursors or a selection, keys are typed as usual.
+
+### Leave character literals
+
+Typing in an empty `''` or `b''` moves the cursor past the closing quote: `'▮'` becomes `'a'▮`. Both quotes must already be there, as after `cof `.
+
+- After `\`, the cursor moves once the escape is complete, such as `\n` or `\x41`.
+- Typing `\u` adds `{}`. Press `;` or `}`, or type a sixth digit, to move out.
+- Typing the closing quote moves past the one already there.
+
+Undoing right after the cursor moves out restores `'▮'`, without the typed character. This is intended, since the character and the move are one step. Within an escape, it likewise restores the literal as it was before the last key.
 
 ### Extract a function
 
@@ -125,7 +136,7 @@ The cursor moves to the new function, directly before `fn`, so that `p` makes it
 
 ### Delete whole tokens
 
-Backspace and Delete remove a keyword, symbol or literal at once, including a whole string. Names and comments are removed one character at a time. Deleting a bracket also removes its match and everything between them: `a(b, c)▮` becomes `a▮`.
+Backspace and Delete remove a keyword, symbol or number at once. Names and comments are removed one character at a time, and so is the text between the quotes of a string or character. Deleting one of its quotes removes the whole literal. Deleting a bracket also removes its match and everything between them: `a(b, c)▮` becomes `a▮`.
 
 ### Inspect tokens and scopes
 

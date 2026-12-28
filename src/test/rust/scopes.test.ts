@@ -568,6 +568,35 @@ suite('Rust Scope Stream', () => {
         assert.deepStrictEqual(await slices(src, 'fn'), [src.slice(8, -1), ' '])
     })
 
+    test('fields of a tuple struct are found once, outside of any bounds', async () => {
+        for (const [src, expected] of [
+            ['struct A(pub(crate) u8, (u8, u8));', ['pub(crate) u8, (u8, u8)']],
+            ['struct A<T: Fn(u8)>(T) where T: Fn(u8); fn f(a: u8) { }', ['T']],
+            ['struct A { pub(crate) a: (u8, u8) }', []],
+            ['fn union(a: A) { a.union(b); union(c) }', []],
+        ] as const) {
+            assert.deepStrictEqual(await slices(src, 'structTuple'), expected, src)
+        }
+    })
+
+    test('fields of an enum variant are not confused with its value', async () => {
+        const src =
+            'enum A { /** b */ B(u8, (u8, u8)), #[c] /* d */ D(u8), E = f(1), G { h: (u8, u8) } }'
+        assert.deepStrictEqual(await slices(src, 'enumEntryTuple'), ['u8, (u8, u8)', 'u8'])
+    })
+
+    test('target of an implementation ends before its body or `where`', async () => {
+        const src =
+            "impl<T> A for B<T> where T: C { fn f() { for a in b { } } } impl for<'a> D<'a> for E { fn g() { } }"
+        assert.deepStrictEqual(await slices(src, 'implTarget'), [' B<T> ', ' E '])
+        assert.deepStrictEqual(await slices(src, 'impl'), [
+            ' fn f() { for a in b { } } ',
+            ' fn g() { } ',
+        ])
+        assert.deepStrictEqual(await slices(src, 'forLoop'), [' '])
+        assert.deepStrictEqual(await slices('impl A { }', 'implTarget'), [])
+    })
+
     test('macro call in the header of a conditional does not open it', async () => {
         const src = 'fn f() { if matches!(a, B { .. }) { c } }'
         assert.deepStrictEqual(await slices(src, 'conditional'), [' c '])
@@ -622,9 +651,12 @@ suite('Rust Scope Stream', () => {
         // every construct is nested in every other one, in place of `@`
         const constructs = [
             'struct A { a: [u8; { @ }] }',
+            'struct A(pub(crate) u8, [u8; { @ }]);',
             'enum A { B = { @ }, C { d: u8 } }',
+            'enum A { B([u8; { @ }]), C = d(1) }',
             'trait A<B> { const C: u8; @ }',
             'impl<A: B<C>> D for E<F> { @ }',
+            'impl A for [u8; { @ }] { @ }',
             'extern "C" { @ }',
             'type A<B> = [u8; { @ }];',
             'fn a<B: C<{ @ }>>(d: [u8; { @ }]) -> [u8; { @ }] where B: C<{ @ }> { @ }',

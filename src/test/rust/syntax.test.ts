@@ -253,6 +253,11 @@ suite('Rust Tokenizer', () => {
         assert.deepStrictEqual(extractKinds(rustLanguage.tokenize("b'\\x41'")), ['BYTE_CHAR'])
     })
 
+    test('empty character literals are still literals', () => {
+        assert.deepStrictEqual(extractKinds(rustLanguage.tokenize("''")), ['CHAR'])
+        assert.deepStrictEqual(extractKinds(rustLanguage.tokenize("b''")), ['BYTE_CHAR'])
+    })
+
     test('raw string ends at the fence it began with', () => {
         for (const src of [
             'r"a"',

@@ -87,6 +87,9 @@ const TYPE_SCOPES: readonly string[] = [
     'fnTypeParams',
     'returnType',
     'where',
+    'structTuple',
+    'enumEntryTuple',
+    'implTarget',
 ]
 
 /** A name written as separate words. */
@@ -94,8 +97,8 @@ export type NameMatch = {
     /** The name, formatted according to what is being declared. */
     readonly name: string
 
-    /** The most probable type, or a placeholder. */
-    readonly type: string
+    /** The most probable type, or `null` if it cannot be inferred. */
+    readonly type: string | null
 
     /** The number of characters between the beginning of the name and the cursor. */
     readonly length: number
@@ -171,7 +174,7 @@ export function matchName(
     }
     return {
         name,
-        type: inferType(chunks) ?? 'Type',
+        type: inferType(chunks) ?? null,
         length: left.length - found.index - words[0].begin,
         isBinding,
         needsType,

@@ -202,8 +202,9 @@ export const rustLanguage = Syntax.newInstance({
         BYTE_STRING: /b"(?:[^"\\]|\\[\s\S])*"/y,
         // Escapes may be longer than one character, as in '\x41' and '\u{1F980}'
         // Unicode flag is needed to read characters such as '🦀' as one instead of two
-        BYTE_CHAR: /b'(?:[^'\\]|\\(?:x[0-9a-fA-F]{2}|.))'/y,
-        CHAR: /'(?:[^'\\\r\n]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.))'/uy,
+        // Empty ones are invalid, but are matched so that their quotes are deleted together
+        BYTE_CHAR: /b'(?:[^'\\]|\\(?:x[0-9a-fA-F]{2}|.))?'/y,
+        CHAR: /'(?:[^'\\\r\n]|\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.))?'/uy,
 
         // Raw strings: r"...", r#"..."#, r##"..."##, and their byte-string forms.
         // Capturing group is required, since both fences must have as many `#`.

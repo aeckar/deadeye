@@ -96,6 +96,13 @@ suite('Rust Target Extraction', () => {
         assert.strictEqual(reversed('#[a]'), '')
     })
 
+    test('target does not include visibility', () => {
+        for (const type of ['u8', '(A, B)', 'fn(u8) -> u8', 'A<(B, C)>', '&[u8]']) {
+            assert.strictEqual(reversed(`struct D(pub ${type}`), type)
+            assert.strictEqual(reversed(`struct D(E, pub(crate) ${type}`), type)
+        }
+    })
+
     test('type in a trait implementation does not include the trait', () => {
         assert.strictEqual(reversed('impl A for B<u8>'), 'B<u8>')
         assert.strictEqual(reversed("dyn for<'a> Fn(&'a u8)"), "dyn for<'a> Fn(&'a u8)")

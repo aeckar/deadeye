@@ -82,14 +82,44 @@ suite('Editing', () => {
         await commands.executeCommand('workbench.action.closeAllEditors')
     })
 
-    test('backspace removes whole tokens, but single characters of a name', async () => {
+    test('backspace removes whole tokens, but single characters of names and text', async () => {
         for (const [src, expected] of [
             ['fn f() { let| x = 1; }', 'fn f() { | x = 1; }'],
             ['fn f() { foo| }', 'fn f() { fo| }'],
             ['macro_rules! a { ($foo|) => {} }', 'macro_rules! a { ($fo|) => {} }'],
             ['fn f() { a(b, c)|; }', 'fn f() { a|; }'],
+            ['let a = 123|;', 'let a = |;'],
         ]) {
             assert.strictEqual(await press(src, 'deleteLeft'), expected)
+        }
+    })
+
+    test('strings and characters are removed whole once a quote would be', async () => {
+        for (const [command, src, expected] of [
+            // between the quotes
+            ['deleteLeft', 'let a = "foo|";', 'let a = "fo|";'],
+            ['deleteRight', 'let a = "|foo";', 'let a = "|oo";'],
+            ['deleteLeft', 'let a = "x😀|";', 'let a = "x|";'],
+            ['deleteLeft', 'let a = br#"foo|"#;', 'let a = br#"fo|"#;'],
+            ['deleteLeft', "let a = b'a|';", "let a = b'|';"],
+            ['deleteLeft', 'let a = "f|o|o";', 'let a = "f|o";'],
+            // removing a quote
+            ['deleteLeft', 'let a = "|foo";', 'let a = |;'],
+            ['deleteRight', 'let a = "foo|";', 'let a = |;'],
+            ['deleteLeft', 'let a = "|";', 'let a = |;'],
+            ['deleteLeft', 'let a = br#"foo"|#;', 'let a = |;'],
+            ['deleteLeft', 'let a = br#|"foo"#;', 'let a = |;'],
+            ['deleteLeft', 'let a = "fo|o"|;', 'let a = |;'],
+            // empty characters
+            ['deleteLeft', "let a = '|';", 'let a = |;'],
+            ['deleteRight', "let a = '|';", 'let a = |;'],
+            ['deleteLeft', "let a = b'|';", 'let a = |;'],
+            ['deleteLeft', "let a = ''|;", 'let a = |;'],
+            // next to the literal
+            ['deleteLeft', 'let a = "foo"|;', 'let a = |;'],
+            ['deleteRight', 'let a = |"foo";', 'let a = |;'],
+        ]) {
+            assert.strictEqual(await press(src, command), expected, `${command} ${src}`)
         }
     })
 
@@ -249,6 +279,65 @@ suite('Editing', () => {
         assert.strictEqual(read(editor), 'fn f() { a.my var b| }')
     })
 
+    test('`is` begins an assignment once the type is written', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        for (const [keys, expected] of [
+            ['lc my value  u8 is7', 'const MY_VALUE: u8 = 7|'],
+            ['lc my value  [u8; 1]is7', 'const MY_VALUE: [u8; 1] = 7|'],
+            ['lc max size  7', 'const MAX_SIZE: 7|'], // the inferred type is selected
+        ]) {
+            assert.strictEqual(await type('|', keys), expected)
+        }
+        const editor = await open('|')
+        for (const text of 'lc max size  ') {
+            await commands.executeCommand('type', { text })
+            await settle()
+        }
+        await commands.executeCommand('jumpToNextSnippetPlaceholder') // accepts the type
+        await settle()
+        for (const text of ' is7') {
+            await commands.executeCommand('type', { text })
+            await settle()
+        }
+        assert.strictEqual(read(editor), 'const MAX_SIZE: usize = 7|')
+    })
+
+    test('character literals are left once complete', async function () {
+        if (!canType) {
+            this.skip()
+        }
+        for (const [src, keys, expected] of [
+            ["'|'", 'a', "'a'|"],
+            ["'|'", '🦀', "'🦀'|"],
+            ["b'|'", 'a', "b'a'|"],
+            ["'|'", '{', "'{'|"], // not closed automatically
+            ["'|'", '(', "'('|"],
+            ["'|'", '\\n', "'\\n'|"],
+            ["'|'", '\\x41', "'\\x41'|"],
+            ["'|'", '\\u1F980;', "'\\u{1F980}'|"],
+            ['|', 'cof a', "'a'|"],
+        ]) {
+            const typed = await type(`let c = ${src};`, keys)
+            assert.strictEqual(typed, `let c = ${expected};`, keys)
+        }
+        // intended: the typed character is undone along with the move
+        for (const [keys, expected] of [
+            ['a', "'|'"],
+            ['\\x41', "'\\x4|'"],
+        ]) {
+            const editor = await open("let c = '|';")
+            for (const text of keys) {
+                await commands.executeCommand('type', { text })
+                await settle()
+            }
+            await commands.executeCommand('undo')
+            await settle()
+            assert.strictEqual(read(editor), `let c = ${expected};`, keys)
+        }
+    })
+
     test('attributes keep the indentation of the line', async function () {
         if (!canType) {
             this.skip()
@@ -363,7 +452,7 @@ suite('Editing', () => {
         const src = 'fn f(\n    a: u8|\n) {}'
         assert.strictEqual(
             await type(src, ',\nfirst name is '),
-            'fn f(\n    a: u8,\n    first_name: Type|\n) {}',
+            'fn f(\n    a: u8,\n    first_name: |\n) {}',
         )
         const editor = await open(src)
         await commands.executeCommand('type', { text: ',' })
