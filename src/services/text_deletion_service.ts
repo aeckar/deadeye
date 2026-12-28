@@ -1,8 +1,8 @@
 import { Token } from '@/schema/syntax'
 import DocumentInfoService from '@/services/document_info_service'
 import Tape from '@/tape'
-import { enqueueKey } from '@/utils/key_queue'
 import { Direction } from '@/utils/strings'
+import { enqueueTask } from '@/utils/task_queue'
 import { DocumentContext } from '@/utils/vscode'
 import { commands, ExtensionContext, TextDocument, TextEditor, window } from 'vscode'
 
@@ -59,11 +59,13 @@ class TextDeletionService {
         await DocumentInfoService.start(ctx)
         ctx.subscriptions.push(
             // Smart backspace key
-            commands.registerCommand('deleteLeft', () => enqueueKey(() => this.handleKey('left'))),
+            //
+            // Deletions share the queue of typed keys, so both are applied in order.
+            commands.registerCommand('deleteLeft', () => enqueueTask(() => this.handleKey('left'))),
 
             // Smart delete key
             commands.registerCommand('deleteRight', () =>
-                enqueueKey(() => this.handleKey('right')),
+                enqueueTask(() => this.handleKey('right')),
             ),
         )
     }

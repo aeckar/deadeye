@@ -8,7 +8,7 @@ import {
 } from '@/schema/completions'
 import DocumentInfoService from '@/services/document_info_service'
 import LanguageInfoService from '@/services/language_info_service'
-import { enqueueKey } from '@/utils/key_queue'
+import { enqueueTask } from '@/utils/task_queue'
 import { DocumentContext } from '@/utils/vscode'
 import {
     CodeAction,
@@ -64,8 +64,11 @@ class TextInsertionService {
             //
             // Prefer low-level command to `onDidChangeActiveTextEditor` listener
             // for optimal recognition of fast keystroke combos.
+            //
+            // Keys are queued, since the document is outdated
+            // until the edit made by the previous key is applied.
             commands.registerCommand('type', (args: { text: string }) =>
-                enqueueKey(() => this.handleKey(args)),
+                enqueueTask(() => this.handleKey(args)),
             ),
             languages.registerHoverProvider('*', {
                 provideHover(_, position): Hover | null {
