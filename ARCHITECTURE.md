@@ -236,11 +236,13 @@ Files declaring services end in `_service.ts` to explicitly differentiate some f
 
 ### Text Insertion
 
-`TextInsertionService` handles one key at a time, in the order they were typed (`key_queue.ts`), since the document is outdated until the edit made by the last key is applied. For each key:
+`TextInsertionService` handles one key at a time, in the order they were typed (`task_queue.ts`, which `TextDeletionService` shares, so typed keys and deletions stay in order), since the document is outdated until the edit made by the last key is applied. For each key:
 
 1. If it triggers the pending completion, the completion is applied and the key is not inserted.
 2. Completions are resolved as if the key were already inserted. The first match becomes the pending completion, and its target is highlighted.
 3. The key is inserted by VS Code. If the match has no trigger, it is applied right away.
+
+A completion usually replaces its target with a snippet. One that changes several places at once, such as those for `;` and `,`, sets `edit` instead: a `CursorEdit`, holding the replacements and where they leave the cursor. It is applied as one undo step, and can be built with `EditBuilder` (`utils/edits.ts`).
 
 A match without a trigger may set `consumesKey`, in which case it is applied in place of step 3, and its target refers to the document as it was before the key. The key is only inserted if this fails. This is needed when VS Code would insert more than the key, such as by closing a bracket.
 
@@ -264,6 +266,7 @@ Tests are organized by language, then by subject.
     - `completions.test.ts`: Completions resolved from `completions.ts`, against documents that are never opened.
     - `extract_target.test.ts`: Targets extracted by `extract_target.ts`.
     - `extract_function.test.ts`: Commands chosen by `extract_function.ts`, and corrections to their result.
+    - `finish_statement.test.ts`, `finish_item.test.ts`: Results of typing `;` and `,`, using the helpers in `typing.ts`.
 
 When writing unit tests, favor testing `Tape` parsing logic and scope resolution over simulating user input streams, since unit-level cursor assertions execute significantly faster and yield clearer stack traces.
 
@@ -281,6 +284,9 @@ For Rust, the files are:
 | `utils/match_header.ts`, `utils/match_name.ts`, `utils/infer_type.ts` | Matching of function headers, names and types                 |
 | `utils/extract_target.ts`                                             | The expression before a postfix completion                    |
 | `utils/extract_function.ts`                                           | Function extraction, and everything specific to rust-analyzer |
+| `utils/finish_statement.ts`                                           | What `;` does to the statement around the cursor              |
+| `utils/finish_item.ts`                                                | What `,` does in a list                                       |
+| `utils/code_view.ts`                                                  | Where statements and brackets begin and end, for `;` and `,`  |
 | `utils/prefixes.ts`                                                   | Words that begin a completion                                 |
 
 Separate words are combined into a name wherever one can be used. Words that begin another completion, such as `x` in `a + b x my sum`, must be listed in `prefixes.ts` to be excluded.
