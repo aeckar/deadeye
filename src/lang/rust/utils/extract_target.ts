@@ -111,29 +111,47 @@ function findTargetBound(tokens: readonly Token[], startIdx: number, step: 1 | -
     let attributeBound: number | null = null
     let visibilityBound: number | null = null
     for (let idx = startIdx; idx >= 0 && idx < tokens.length; idx += step) {
+        const tok = tokens[idx]
         if (step === -1 && unclosed.length === 0) {
-            if (tokens[idx].kind === 'THIN_ARROW') {
-                returnTypeBound = bound
-            } else if (tokens[idx].kind === 'FN' && tokens[idx + 1]?.kind !== 'OPEN_PAREN') {
-                return returnTypeBound ?? bound // was a declaration, not a function type
-            } else if (tokens[idx].kind === 'FOR' && tokens[idx + 1]?.kind !== 'OPEN_ANGLE') {
-                return bound // was `impl A for B`, not `for<'a> A`
-            } else if (tokens[idx].kind === 'CLOSE_BRAC') {
-                attributeBound = bound
-            } else if (tokens[idx].kind === 'CLOSE_PAREN') {
-                visibilityBound = bound
-            } else if (tokens[idx].kind === 'PUB') {
-                // `null` if the parentheses are the target, as in `pub (A, B)`
-                const isRestricted = tokens[idx + 1]?.kind === 'OPEN_PAREN'
-                return isRestricted ? (visibilityBound ?? bound) : bound
-            } else if (
-                tokens[idx].kind === 'HASH' &&
-                (tokens[idx + 1]?.kind === 'OPEN_BRAC' || tokens[idx + 1]?.kind === 'BANG')
-            ) {
-                return attributeBound // was `#[a]` or `#![a]`, not `#a` inside of `quote!`
+            const next = tokens[idx + 1]?.kind
+            switch (tok.kind) {
+                // Return types and declarations
+                case 'THIN_ARROW':
+                    returnTypeBound = bound
+                    break
+                case 'FN':
+                    if (next !== 'OPEN_PAREN') {
+                        return returnTypeBound ?? bound // was a declaration, not a function type
+                    }
+                    break
+
+                // Implementing types
+                case 'FOR':
+                    if (next !== 'OPEN_ANGLE') {
+                        return bound // was `impl A for B`, not `for<'a> A`
+                    }
+                    break
+
+                // Visibility
+                case 'CLOSE_PAREN':
+                    visibilityBound = bound
+                    break
+                case 'PUB':
+                    // `null` if the parentheses are the target, as in `pub (A, B)`
+                    return next === 'OPEN_PAREN' ? (visibilityBound ?? bound) : bound
+
+                // Attributes
+                case 'CLOSE_BRAC':
+                    attributeBound = bound
+                    break
+                case 'HASH':
+                    if (next === 'OPEN_BRAC' || next === 'BANG') {
+                        return attributeBound // was `#[a]` or `#![a]`, not `#a` inside of `quote!`
+                    }
+                    break
             }
         }
-        const parts = splitBrackets(tokens[idx])
+        const parts = splitBrackets(tok)
         for (const part of step === 1 ? parts : parts.reverse()) {
             if (unclosed.length === 0 && (STOP_KINDS.has(part.kind) || isInfix(idx))) {
                 return bound
